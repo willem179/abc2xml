@@ -1,7 +1,7 @@
 # coding=latin-1
 '''
 Copyright (C) 2012: Willem G. Vree
-Contributions: Nils Liberg, Nicolas Froment, Norman Schmidt, Reinier Maliepaard
+Contributions: Nils Liberg, Nicolas Froment, Norman Schmidt, Reinier Maliepaard, Martin Tarenskeen
 
 This program is free software; you can redistribute it and/or modify it under the terms of the
 GNU General Public License as published by the Free Software Foundation; either version 2 of
@@ -1445,28 +1445,45 @@ def decodeInput (data_string):
         except: raise Exception ('data not encoded in utf-8 nor in latin-1')
     info ('decoded from %s' % enc)
     return unicode_string
-    
+
+xmlVersion = "<?xml version='1.0' encoding='utf-8'?>"    
 def fixDoctype (elem, enc):
     xs = E.tostring (elem, encoding=enc)
     ys = xs.split ('\n')
-    if enc == 'utf-8': ys.insert (0, "<?xml version='1.0' encoding='utf-8'?>")  # crooked logic of ElementTree lib
+    if enc == 'utf-8': ys.insert (0, xmlVersion)  # crooked logic of ElementTree lib
     ys.insert (1, '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">')
     return '\n'.join (ys)
 
-def convert (pad, fnm, abc_string):
+def xml2mxl (pad, fnm, data):   # write xml data to compressed .mxl file
+    from zipfile import ZipFile, ZIP_DEFLATED
+    fnmext = fnm + '.xml'       # file name with extension, relative to the root within the archive
+    outfile = os.path.join (pad, fnm + '.mxl')
+    meta  = '%s\n<container><rootfiles>\n' % xmlVersion
+    meta += '<rootfile full-path="%s" media-type="application/vnd.recordare.musicxml+xml"/>\n' % fnmext
+    meta += '</rootfiles></container>'
+    f = ZipFile (outfile, 'w', ZIP_DEFLATED)
+    f.writestr ('META-INF/container.xml', meta)
+    f.writestr (fnmext, data)
+    f.close ()
+    info ('%s written' % outfile, warn=0)
+
+def convert (pad, fnm, abc_string, mxl):
     # these globals should be initialised (as in the __main__ secion) before calling convert
     global mxm                              # optimisation 1: keep instance of MusicXml
     global abc_header, abc_voice, lyr_block # optimisation 2: keep computed grammars
     score = mxm.parse (abc_string)
     if pad:
-        outfile = file (os.path.join (pad, fnm + '.xml'), 'wb')
-        outfile.write (fixDoctype (score, 'utf-8'))
+        data = fixDoctype (score, 'utf-8')
+        outfnm = os.path.join (pad, fnm + '.xml')
+        outfile = file (outfnm, 'wb')
+        outfile.write (data)
         outfile.close ()
+        info ('%s written' % outfnm, warn=0)
+        if mxl: xml2mxl (pad, fnm, data)     # also write a compressed version
     else:
         outfile = sys.stdout
         outfile.write (fixDoctype (score, 'utf-8'))
         outfile.write ('\n')
-    info ('%s.xml written' % fnm, warn=0)
     
 #----------------
 # Main Program
@@ -1478,13 +1495,15 @@ if __name__ == '__main__':
     global abc_header, abc_voice, lyr_block # keep computed grammars
     mxm = MusicXml ()
 
-    parser = OptionParser (usage='%prog [-h] [-m SKIP NUM] [-o DIR] [-p PFMT] <file1> [<file2> ...]', version='version %d' % VERSION)
+    parser = OptionParser (usage='%prog [-h] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z] <file1> [<file2> ...]', version='version %d' % VERSION)
     parser.add_option ("-o", action="store", help="store xml files in DIR", default='', metavar='DIR')
     parser.add_option ("-m", action="store", help="skip SKIP tunes, then read at most NUM tunes", nargs=2, type='int', default=(0,1), metavar='SKIP NUM')
     parser.add_option ("-p", action="store", help="page formatting in PFMT", default='', metavar='PFMT')
+    parser.add_option ("-z", "--mxl", action="store_true", dest="mxl", help="store as compressed mxl", default=False)
     options, args = parser.parse_args ()
     if len (args) == 0: parser.error ('no input file given')
     pad = options.o
+    mxl = options.mxl
     if pad:
         if not os.path.exists (pad): os.mkdir (pad)
         if not os.path.isdir (pad): parser.error ('%s is not a directory' % pad)
@@ -1516,14 +1535,14 @@ if __name__ == '__main__':
         tunes = fragments[1:]
         if not tunes and preamble: tunes, preamble = ['1\n' + preamble], ''  # tune without X:
         skip, num = options.m       # skip tunes, then read at most num tunes
-        numtunes = min ([len (tunes), num])     # number of tunes to be converted
+        numtunes = min ([len (tunes), num])         # number of tunes to be converted
         for itune, tune in enumerate (tunes):
             if itune < skip: continue
             if itune >= skip + num: break
-            tune = preamble + 'X:' + tune       # restore preamble before each tune
+            tune = preamble + 'X:' + tune           # restore preamble before each tune
             fnmNum = '%s%02d' % (fnm, itune + 1) if numtunes > 1 else fnm
             try:
-                convert (pad, fnmNum, tune)     # convert string abctext -> file pad/fnm.xml
-            except ParseException, err: pass    # output already printed
+                convert (pad, fnmNum, tune, mxl)    # convert string abctext -> file pad/fnmNum.xml
+            except ParseException, err: pass        # output already printed
             except Exception, err: info ('an exception occurred.\n%s' % err)
     info ('done in %.2f secs' % (time.time () - t_start))
