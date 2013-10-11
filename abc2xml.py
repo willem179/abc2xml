@@ -20,7 +20,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 52
+VERSION = 53
 
 def info (s, warn=1):
     x = (warn and '-- ' or '') + s
@@ -120,9 +120,9 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     errors =  ~decoration + Optional (Word (' \n')) + CharsNotIn ('.:&[]|', exact=1)
     linebreak = Literal ('$') | ~decorations + Literal ('!')    # no need for I:linebreak !!!
     element = inline_field | broken | staff_decos | stem | chord_or_text | grace_notes | tuplet_start | linebreak | errors
-    measure = Group (ZeroOrMore (inline_field) + Optional (bar_left) + ZeroOrMore (element) + bar_right + Optional (linebreak))
-    noBarMeasure = Group (Optional (bar_left) + OneOrMore (element) + Optional (linebreak))
-    abc_voice = ZeroOrMore (measure) + Optional (noBarMeasure | Group (bar_left)) + StringEnd ()
+    measure      = Group (ZeroOrMore (inline_field) + Optional (bar_left) + ZeroOrMore (element) + bar_right + Optional (linebreak))
+    noBarMeasure = Group (ZeroOrMore (inline_field) + Optional (bar_left) + OneOrMore (element) + Optional (linebreak))
+    abc_voice = ZeroOrMore (measure) + Optional (noBarMeasure | Group (bar_left)) + ZeroOrMore (inline_field).suppress () + StringEnd ()
 
     #----------------------------------------
     # ABC lyric lines (white space sensitive)
@@ -427,7 +427,7 @@ def splitHeaderVoices (abctext):
     if xs and xs[-1][-1] == '\\':       # nothing left to continue with, remove last continuation
         xs[-1] = xs[-1][:-1]
 
-    r1 = re.compile (r'\[(\\.|[^]\\])*\]') # inline field with escaped ']'
+    r1 = re.compile (r'\[[A-Z]:(\\.|[^]\\])*\]') # inline field with escaped ']'
     r2 = re.compile (r'\[K:')           # start of K: field
     r3 = re.compile (r'\[V:|\[I:MIDI')  # start of V: field or midi field
     fields, voices, b = [], [], 0
@@ -715,9 +715,10 @@ class MusicXml:
     def doNotations (s, n, ptup, alter, tupnotation, tstop, nt, lev):
         slurs = getattr (n, 'slurs', 0) # slur ends
         pts = getattr (n, 'pitches', [])            # all chord notes available in the first note
-        try: pts = [tuple (p.t[-2:]) for p in pts.pitch] # [(pitch, octave), ..]
-        except: pass                                # no chord or chord with a single note
-        for pt, (tie_alter, nts, vnum) in s.ties.items ():  # scan all open ties and delete illegal ones
+        if pts:                                     # make list of pitches in chord: [(pitch, octave), ..]
+            if type (pts.pitch) == pObj: pts = [pts.pitch]      # chord with one note
+            else: pts = [tuple (p.t[-2:]) for p in pts.pitch]   # normal chord
+        for pt, (tie_alter, nts, vnum) in s.ties.items ():      # scan all open ties and delete illegal ones
             if vnum != s.overlayVnum: continue      # tie belongs to different overlay
             if pts and pt in pts: continue          # pitch tuple of tie exists in chord
             if getattr (n, 'chord', 0): continue    # skip chord notes
@@ -1354,7 +1355,8 @@ class MusicXml:
                 prevLeftBar = None      # previous voice ended with a left-bar symbol (double repeat)
                 for voice, lyr in vce_lyr:
                     vce = abc_voice.parseString (voice).asList ()
-                    if not vce: raise Exception ('Empty Tune!!')
+                    if not vce:         # empty voice, insert an inline field that will be rejected
+                        vce = [[pObj ('inline', ['I', 'leeg'])]]
                     if prevLeftBar:
                         vce[0].insert (0, prevLeftBar)  # insert at begin of first measure
                         prevLeftBar = None
