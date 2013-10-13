@@ -1478,11 +1478,12 @@ def convert (pad, fnm, abc_string, mxl):
     score = mxm.parse (abc_string)
     if pad:
         data = fixDoctype (score, 'utf-8')
-        outfnm = os.path.join (pad, fnm + '.xml')
-        outfile = file (outfnm, 'wb')
-        outfile.write (data)
-        outfile.close ()
-        info ('%s written' % outfnm, warn=0)
+        if not mxl or mxl in ['a', 'add']:
+            outfnm = os.path.join (pad, fnm + '.xml')
+            outfile = file (outfnm, 'wb')
+            outfile.write (data)
+            outfile.close ()
+            info ('%s written' % outfnm, warn=0)
         if mxl: xml2mxl (pad, fnm, data)     # also write a compressed version
     else:
         outfile = sys.stdout
@@ -1503,11 +1504,12 @@ if __name__ == '__main__':
     parser.add_option ("-o", action="store", help="store xml files in DIR", default='', metavar='DIR')
     parser.add_option ("-m", action="store", help="skip SKIP tunes, then read at most NUM tunes", nargs=2, type='int', default=(0,1), metavar='SKIP NUM')
     parser.add_option ("-p", action="store", help="page formatting in PFMT", default='', metavar='PFMT')
-    parser.add_option ("-z", "--mxl", action="store_true", dest="mxl", help="store as compressed mxl", default=False)
+    parser.add_option ("-z", "--mxl", dest="mxl", help="store as compressed mxl, MODE = a(dd) or r(eplace)", default='', metavar='MODE')
     options, args = parser.parse_args ()
     if len (args) == 0: parser.error ('no input file given')
     pad = options.o
-    mxl = options.mxl
+    if options.mxl and options.mxl not in ['a','add', 'r', 'replace']:
+        parser.error ('MODE should be a(dd) or r(eplace), not: %s' % options.mxl)
     if pad:
         if not os.path.exists (pad): os.mkdir (pad)
         if not os.path.isdir (pad): parser.error ('%s is not a directory' % pad)
@@ -1539,14 +1541,14 @@ if __name__ == '__main__':
         tunes = fragments[1:]
         if not tunes and preamble: tunes, preamble = ['1\n' + preamble], ''  # tune without X:
         skip, num = options.m       # skip tunes, then read at most num tunes
-        numtunes = min ([len (tunes), num])         # number of tunes to be converted
+        numtunes = min ([len (tunes), num])     # number of tunes to be converted
         for itune, tune in enumerate (tunes):
             if itune < skip: continue
             if itune >= skip + num: break
-            tune = preamble + 'X:' + tune           # restore preamble before each tune
+            tune = preamble + 'X:' + tune       # restore preamble before each tune
             fnmNum = '%s%02d' % (fnm, itune + 1) if numtunes > 1 else fnm
-            try:
-                convert (pad, fnmNum, tune, mxl)    # convert string abctext -> file pad/fnmNum.xml
-            except ParseException, err: pass        # output already printed
+            try:                                # convert string abctext -> file pad/fnmNum.xml
+                convert (pad, fnmNum, tune, options.mxl)
+            except ParseException, err: pass    # output already printed
             except Exception, err: info ('an exception occurred.\n%s' % err)
     info ('done in %.2f secs' % (time.time () - t_start))
