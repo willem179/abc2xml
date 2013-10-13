@@ -113,11 +113,11 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     double_rep = Literal (':') + FollowedBy (':')   # otherwise ambiguity with dashed barline
     voice_overlay = Combine (OneOrMore ('&'))
     bare_volta = FollowedBy (Literal ('[') + Word (nums))   # no barline, but volta follows (volta is parsed in next measure)
-    bar_left = (oneOf ('[|: |: :') + Optional (volta)) | Optional ('|').suppress () + volta | oneOf ('| [|')
+    bar_left = (oneOf ('[|: |: [: :') + Optional (volta)) | Optional ('|').suppress () + volta | oneOf ('| [|')
     bars = ZeroOrMore (':') + ZeroOrMore ('[') + OneOrMore (oneOf ('| ]'))
     bar_right = Optional (decorations) + (invisible_barline | double_rep | Combine (bars) | dashed_barline | voice_overlay | bare_volta)
     
-    errors =  ~decoration + Optional (Word (' \n')) + CharsNotIn ('.:&[]|', exact=1)
+    errors =  ~decoration + ~dashed_barline + Optional (Word (' \n')) + CharsNotIn (':&[]|', exact=1)
     linebreak = Literal ('$') | ~decorations + Literal ('!')    # no need for I:linebreak !!!
     element = inline_field | broken | staff_decos | stem | chord_or_text | grace_notes | tuplet_start | linebreak | errors
     measure      = Group (ZeroOrMore (inline_field) + Optional (bar_left) + ZeroOrMore (element) + bar_right + Optional (linebreak))
@@ -386,13 +386,17 @@ def alignLyr (vce, lyrs):
             if i < len (lyr) and lyr[i].name == 'sbar': i += 1
     return vce
 
-slur_move = re.compile (r'(?<![!+])([}><][<>]?)(\)+)') # (?<!...) means: not preceeded by ...
+slur_move = re.compile (r'(?<![!+])([}><][<>]?)(\)+)')  # (?<!...) means: not preceeded by ...
 mm_rest = re.compile (r'([XZ])(\d+)')
+bar_space = re.compile (r'([:|][ |\[\]]+[:|])')         # barlines with spaces
 def fixSlurs (x):   # repair slurs when after broken sign or grace-close
     def f (mo):     # replace a multi-measure rest by single measure rests
         n = int (mo.group (2))
         return (n * (mo.group (1) + '|')) [:-1]
+    def g (mo):     # squash spaces in barline expressions
+        return mo.group (1).replace (' ','')
     x = mm_rest.sub (f, x)
+    x = bar_space.sub (g, x)
     return slur_move.sub (r'\2\1', x)
 
 def splitHeaderVoices (abctext):
@@ -449,7 +453,7 @@ def splitHeaderVoices (abctext):
 
     xs = abctext.split ('[V:')
     if len (xs) == 1: abctext = '[V:1]' + abctext # abc has no voice defs at all
-    if r1.sub ('', xs[0]).strip ():     # remove inline fields from starting text, if any
+    elif r1.sub ('', xs[0]).strip ():   # remove inline fields from starting text, if any
         abctext = '[V:1]' + abctext     # abc with voices has no V: at start
 
     r1 = re.compile (r'\[V:\s*(\S*)[ \]]') # get voice id from V: field (skip spaces betwee V: and ID)
