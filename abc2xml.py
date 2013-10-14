@@ -28,7 +28,7 @@ def info (s, warn=1):
     except: sys.stderr.write (repr (x) + '\n')
 
 def abc_grammar ():     # header, voice and lyrics grammar for ABC
-    b1 = Word ("-,'<>", exact=1)  # catch misplaced chars in chords
+    b1 = Word (u"-,'<>\u2019", exact=1)  # catch misplaced chars in chords
 
     #-----------------------------------------------------------------
     # ABC header (fld_text elements are matched later with reg. epr's)
@@ -1500,7 +1500,7 @@ if __name__ == '__main__':
     global abc_header, abc_voice, lyr_block # keep computed grammars
     mxm = MusicXml ()
 
-    parser = OptionParser (usage='%prog [-h] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z] <file1> [<file2> ...]', version='version %d' % VERSION)
+    parser = OptionParser (usage='%prog [-h] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] <file1> [<file2> ...]', version='version %d' % VERSION)
     parser.add_option ("-o", action="store", help="store xml files in DIR", default='', metavar='DIR')
     parser.add_option ("-m", action="store", help="skip SKIP tunes, then read at most NUM tunes", nargs=2, type='int', default=(0,1), metavar='SKIP NUM')
     parser.add_option ("-p", action="store", help="page formatting in PFMT", default='', metavar='PFMT')
