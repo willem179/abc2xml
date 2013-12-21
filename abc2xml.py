@@ -15,12 +15,12 @@ See the GNU General Public License for more details. <http://www.gnu.org/license
 from pyparsing import Word, OneOrMore, Optional, Or, Literal, NotAny
 from pyparsing import Group, oneOf, Suppress, ZeroOrMore, Combine, FollowedBy
 from pyparsing import srange, CharsNotIn, StringEnd, LineEnd, White, Regex
-from pyparsing import nums, alphas, alphanums, ParseException
+from pyparsing import nums, alphas, alphanums, ParseException, Forward
 try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 53
+VERSION = 54
 
 def info (s, warn=1):
     x = (warn and '-- ' or '') + s
@@ -28,7 +28,7 @@ def info (s, warn=1):
     except: sys.stderr.write (repr (x) + '\n')
 
 def abc_grammar ():     # header, voice and lyrics grammar for ABC
-    b1 = Word (u"-,'<>\u2019", exact=1)  # catch misplaced chars in chords
+    b1 = Word (u"-,'<>\u2019#", exact=1)  # catch misplaced chars in chords
 
     #-----------------------------------------------------------------
     # ABC header (fld_text elements are matched later with reg. epr's)
@@ -75,7 +75,9 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     pitch = Optional (accidental) + basenote + Optional (octave, 0)
     note = pitch + note_length + Optional (tie) + Optional (slur_ends)
     chord_note = Optional (decorations) + pitch + note_length + Optional (tie) + Optional (slur_ends)
-    chord = Suppress ('[') + OneOrMore (chord_note | rest | b1) + Suppress (']') + note_length + Optional (tie) + Optional (slur_ends)
+    chord_notes = OneOrMore (chord_note | rest | b1)
+    grace_notes = Forward ()
+    chord = Suppress ('[') + OneOrMore (chord_notes | grace_notes) + Suppress (']') + note_length + Optional (tie) + Optional (slur_ends)
     stem = note | chord | rest
 
     broken = Combine (OneOrMore ('<') | OneOrMore ('>'))
@@ -87,7 +89,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
 
     acciaccatura    = Literal ('/')
     grace_stem      = Optional (decorations) + stem
-    grace_notes     = Group (Suppress ('{') + Optional (acciaccatura) + OneOrMore (grace_stem) + Suppress ('}'))
+    grace_notes     << Group (Suppress ('{') + Optional (acciaccatura) + OneOrMore (grace_stem) + Suppress ('}'))
 
     text_expression  = Optional (oneOf ('^ _ < > @'), '^') + Optional (CharsNotIn ('"'), "")
     chord_accidental = oneOf ('# b =')
@@ -117,7 +119,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     bars = ZeroOrMore (':') + ZeroOrMore ('[') + OneOrMore (oneOf ('| ]'))
     bar_right = Optional (decorations) + (invisible_barline | double_rep | Combine (bars) | dashed_barline | voice_overlay | bare_volta)
     
-    errors =  ~decoration + ~dashed_barline + Optional (Word (' \n')) + CharsNotIn (':&[]|', exact=1)
+    errors =  ~bar_right + Optional (Word (' \n')) + CharsNotIn (':&|', exact=1)
     linebreak = Literal ('$') | ~decorations + Literal ('!')    # no need for I:linebreak !!!
     element = inline_field | broken | staff_decos | stem | chord_or_text | grace_notes | tuplet_start | linebreak | errors
     measure      = Group (ZeroOrMore (inline_field) + Optional (bar_left) + ZeroOrMore (element) + bar_right + Optional (linebreak))
@@ -293,6 +295,10 @@ def convertChord (t):   # convert chord to sequence of notes in musicXml-style
     ins = []
     for i, x in enumerate (t):
         if x.name == 'chord':
+            if hasattr (x, 'rest') and not hasattr (x, 'note'): # chords containing only rests
+                if type (x.rest) == types.ListType: x.rest = x.rest[0]  # more rests == one rest
+                ins.insert (0, (i, [x.rest]))   # just output a single rest, no chord
+                continue
             num1, den1 = x.dur.t                # chord duration
             tie = getattr (x, 'tie', None)      # chord tie
             slurs = getattr (x, 'slurs', [])    # slur endings
@@ -634,6 +640,7 @@ class MusicXml:
 
     def mkNote (s, n, lev):
         nnum, nden = n.dur.t            # abc dutation of note
+        if nden == 0: nden = 1          # occurs with illegal ABC like: "A2 1". Now interpreted as A2/1
         num, den = simplify (nnum * s.unitLcur[0], nden * s.unitLcur[1])  # normalised with unit length
         if den > 64:    # limit denominator to 64
             num = int (round (64 * float (num) / den))  # scale note to num/64
