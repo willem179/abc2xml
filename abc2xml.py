@@ -20,7 +20,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 54
+VERSION = 55
 
 def info (s, warn=1):
     x = (warn and '-- ' or '') + s
@@ -518,9 +518,10 @@ def mergeMeasure (m1, m2, slur_offset, voice_offset):
         if e.tag == 'note' and e.find ('rest') == None: nns += 1
         es.append (e)           # buffer elements to be merged
     if nns > 0:                 # only merge if m2 contains any real notes
-        b = E.Element ('backup')
-        addElem (m1, b, level=3)
-        addElemT (b, 'duration', str (dur1), level=4)
+        if dur1 > 0:            # only insert backup if duration of m1 > 0
+            b = E.Element ('backup')
+            addElem (m1, b, level=3)
+            addElemT (b, 'duration', str (dur1), level=4)
         for e in es: addElem (m1, e, level=3)   # merge buffered elements of m2
 
 def mergePartList (parts):
@@ -1367,13 +1368,14 @@ class MusicXml:
                 for voice, lyr in vce_lyr:
                     vce = abc_voice.parseString (voice).asList ()
                     if not vce:         # empty voice, insert an inline field that will be rejected
-                        vce = [[pObj ('inline', ['I', 'leeg'])]]
+                        vce = [[pObj ('inline', ['I', 'empty voice'])]]
                     if prevLeftBar:
                         vce[0].insert (0, prevLeftBar)  # insert at begin of first measure
                         prevLeftBar = None
                     if vce[-1] and vce[-1][-1].name == 'lbar':  # last measure ends with an lbar
                         prevLeftBar = vce[-1][-1]
-                        del vce[-1]     # lbar was the only element in measure vce[-1]
+                        if len (vce) > 1:   # vce should not become empty (-> exception when taking vcelyr [0][0])
+                            del vce[-1]     # lbar was the only element in measure vce[-1]
                     lyr = lyr.strip ()  # strip leading \n (because we split on '\nw:...')
                     if lyr:             # no lyrics for this measures-lyrics block
                         lyr = lyr_block.parseString (lyr).asList ()
