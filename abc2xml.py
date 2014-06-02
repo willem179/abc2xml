@@ -20,7 +20,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 55
+VERSION = 56
 
 def info (s, warn=1):
     x = (warn and '-- ' or '') + s
@@ -364,13 +364,14 @@ def mkTmod (tmnum, tmden, lev):
     addElemT (tmod, 'normal-notes', str (tmden), lev + 1)
     return tmod
 
-def addDirection (parent, elem, lev, subelms=[], placement='below'):
+def addDirection (parent, elem, lev, subelms=[], placement='below', cue_on=0):
     dir = E.Element ('direction', placement=placement)
     addElem (parent, dir, lev)
     typ = E.Element ('direction-type')
     addElem (dir, typ, lev + 1)
     addElem (typ, elem, lev + 2)
     for subel in subelms: addElem (elem, subel, lev + 3)
+    if cue_on: addElem (dir, E.Element ('level', size='cue'), lev + 1)
     return dir
 
 def removeElems (root_elem, parent_str, elem_str):
@@ -515,7 +516,7 @@ def mergeMeasure (m1, m2, slur_offset, voice_offset):
     for e in m2.getchildren (): # scan all elements of m2
         if e.tag == 'attributes': continue
         if e.tag == 'print': continue
-        if e.tag == 'note' and e.find ('rest') == None: nns += 1
+        if e.tag == 'note' and (mxm.gmwr or e.find ('rest') == None): nns += 1
         es.append (e)           # buffer elements to be merged
     if nns > 0:                 # only merge if m2 contains any real notes
         if dur1 > 0:            # only insert backup if duration of m1 > 0
@@ -583,6 +584,7 @@ class MusicXml:
 
     def __init__ (s):
         s.pageFmtCmd = []   # set by command line option -p
+        s.gmwr = 0          # set by command line option -r
         s.reset ()
     def reset (s):
         s.divisions = 120   # xml duration of 1/4 note
@@ -620,6 +622,7 @@ class MusicXml:
         s.gtrans = 0        # octave transposition (by clef)
         s.midprg = ['', ''] # MIDI channel nr, program nr for the current part
         s.vid = ''          # abc voice id for the current part
+        s.gcue_on = 0       # insert <cue/> tag in each note
 
     def mkPitch (s, acc, note, oct, lev):
         nUp = note.upper ()
@@ -656,16 +659,19 @@ class MusicXml:
         if num == 3: ndot = 1; den = den / 2    # look for dotted notes
         if num == 7: ndot = 2; den = den / 4
         nt = E.Element ('note')
-        if getattr (n, 'chord', ''):    # a chord note
-            chord = E.Element ('chord')
-            addElem (nt, chord, lev + 1)
-            rdvs = 0                    # chord notes no real duration
         if getattr (n, 'grace', ''):    # a grace note (and possibly a chord note)
             grace = E.Element ('grace')
             if s.acciatura: grace.set ('slash', 'yes'); s.acciatura = 0
             addElem (nt, grace, lev + 1)
             dvs = rdvs = 0              # no (real) duration for a grace note
             if den <= 16: den = 32      # not longer than 1/8 for a grace note
+        if s.gcue_on:                   # insert cue tag
+            cue = E.Element ('cue')
+            addElem (nt, cue, lev + 1)
+        if getattr (n, 'chord', ''):    # a chord note
+            chord = E.Element ('chord')
+            addElem (nt, chord, lev + 1)
+            rdvs = 0                    # chord notes no real duration
         if rdvs and s.ntup >= 0: s.ntup -= 1    # count tuplet notes only on non-chord, non grace notes (rdvs > 0)
         if den not in s.typeMap:        # take the nearest smaller legal duration
             info ('illegal duration %d/%d' % (nnum, nden))
@@ -863,7 +869,7 @@ class MusicXml:
             d = s.usrSyms.get (d, d).strip ('!+')   # try to replace user defined symbol
             if d in s.dynaMap:
                 dynel = E.Element ('dynamics')
-                addDirection (maat, dynel, lev, [E.Element (d)])
+                addDirection (maat, dynel, lev, [E.Element (d)], 'below', s.gcue_on)
             elif d in s.wedgeMap:  # wedge
                 if ')' in d: type = 'stop'
                 else: type = 'crescendo' if '<' in d or 'crescendo' in d else 'diminuendo'
@@ -890,7 +896,8 @@ class MusicXml:
             clefn = re.search (r'alto1|alto2|alto4|alto|tenor|bass3|bass|treble|perc|none', field)
             clefm = re.search (r"(?:^m=| m=|middle=)([A-Ga-g])([,']*)", field)
             trans = re.search (r'(?:^t=| t=|transpose=)(-?[\d]+)', field)
-            trans_oct = re.search (r'[+-]8', field)
+            trans_oct = re.search (r'([+-^_])8', field)
+            cue_onoff = re.search (r'cue=(on|off)', field)
             if clefn:
                 clef = clefn.group ()
             if clefm:
@@ -907,15 +914,15 @@ class MusicXml:
                 addElemT (c, 'sign', sign, lev + 2)
                 if line: addElemT (c, 'line', line, lev + 2)
                 if trans_oct:
-                    n = trans_oct.group () == '-8' and -1 or 1
-                    addElemT (c, 'clef-octave-change', str (n), lev + 2)
-                    s.gtrans += n   # transpose all pitches with one octave
+                    n = trans_oct.group (1) in '-_' and -1 or 1
+                    addElemT (c, 'clef-octave-change', str (n), lev + 2) # transpose print out
+                    if trans_oct.group (1) in '+-': s.gtrans += n   # also transpose all pitches with one octave
                 atts.append ((4, c))
-                if trans:   # add transposition in semitones
-                    e = E.Element ('transpose')
-                    addElemT (e, 'chromatic', str (trans.group (1)), lev + 3)
-                    atts.append ((5, e))
-
+            if trans != None:   # add transposition in semitones
+                e = E.Element ('transpose')
+                addElemT (e, 'chromatic', str (trans.group (1)), lev + 3)
+                atts.append ((5, e))
+            if cue_onoff: s.gcue_on = cue_onoff.group (1) == 'on'
         atts = []               # collect xml attribute elements [(order-number, xml-element), ..]
         for ftype, field in fieldmap.items ():
             if not field:       # skip empty fields
@@ -1160,6 +1167,8 @@ class MusicXml:
         s.lyrdash = {}
         s.linebrk = 0
         s.midprg = ['', '']     # MIDI channel nr, program nr for the current part
+        s.gcue_on = 0           # reset cue note marker for each new voice
+        s.gtrans = 0            # reset octave transposition (by clef)
         part = E.Element ('part', id=id)
         s.overlayVnum = 0       # overlay voice number to relate ties that extend from one overlayed measure to the next
         msre, overlay = s.mkMeasure (1, maten[0], lev + 1, attrs)
@@ -1203,17 +1212,28 @@ class MusicXml:
         return sp, len (inst)
 
     def mkPartlist (s, vids, partAttr, lev):
-        def addPartGroup (sym, num):
+        def addPartGroup (sym, num, ig):
+            part_name = ''  # group_name of brace group is name of first part
+            xs = [(partAttr [g][0] if g in vids else g) for g in s.groups [ig:]]    # replace vids with part names
+            ys = re.search (r'^{,([^][{}]+),}', ','.join (xs))  # only match inner brace group
+            if ys:          # when the other part names nms[1:] are all empty
+                nms = ys.group (1).split (',')          # names of all parts in brace group
+                if ''.join (nms[1:]) == '': part_name = nms [0]
             pg = E.Element ('part-group', number=str (num), type='start')
             addElem (partlist, pg, lev + 1)
+            if part_name:
+                addElemT (pg, 'group-name', part_name, lev + 2)
+                vid = s.groups [ig + 1]                 # vid of the first voice in the group
+                name, subnm, midiprg = partAttr [vid]   # clear name of first voice
+                partAttr [vid] = ('', subnm, midiprg)
             addElemT (pg, 'group-symbol', sym, lev + 2)
             addElemT (pg, 'group-barline', 'yes', lev + 2)
         partlist = E.Element ('part-list')
         g_num = 0       # xml group number
         nInstrs = []    # number of instruments in each part
-        for g in (s.groups or vids):    # brace/bracket or abc_voice_id
-            if   g == '[': g_num += 1; addPartGroup ('bracket', g_num)
-            elif g == '{': g_num += 1; addPartGroup ('brace', g_num)
+        for i, g in enumerate (s.groups or vids):   # brace/bracket or abc_voice_id
+            if   g == '[': g_num += 1; addPartGroup ('bracket', g_num, i)
+            elif g == '{': g_num += 1; addPartGroup ('brace', g_num, i)
             elif g in '}]':
                 pg = E.Element ('part-group', number=str (g_num), type='stop')
                 addElem (partlist, pg, lev + 1)
@@ -1420,7 +1440,7 @@ class MusicXml:
         lev = 0
         vids, parts, partAttr = [], [], {}
         for vid, vcedef, vce in ps: # vcedef == first voice inline field
-            pname, psubnm = vid, '' # partname = voice ID
+            pname, psubnm = '', ''  # part name and abbreviation
             if not vcedef:          # simple abc without voice definitions
                 attrmap ['V'] = ''
             else:                   # abc with voice definitions
@@ -1506,14 +1526,16 @@ if __name__ == '__main__':
     from optparse import OptionParser
     from glob import glob
     import time
+    global mxm      # keep instance of MusicXml
     global abc_header, abc_voice, lyr_block # keep computed grammars
     mxm = MusicXml ()
 
-    parser = OptionParser (usage='%prog [-h] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] <file1> [<file2> ...]', version='version %d' % VERSION)
+    parser = OptionParser (usage='%prog [-h] [-r] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] <file1> [<file2> ...]', version='version %d' % VERSION)
     parser.add_option ("-o", action="store", help="store xml files in DIR", default='', metavar='DIR')
     parser.add_option ("-m", action="store", help="skip SKIP tunes, then read at most NUM tunes", nargs=2, type='int', default=(0,1), metavar='SKIP NUM')
     parser.add_option ("-p", action="store", help="page formatting in PFMT", default='', metavar='PFMT')
     parser.add_option ("-z", "--mxl", dest="mxl", help="store as compressed mxl, MODE = a(dd) or r(eplace)", default='', metavar='MODE')
+    parser.add_option ("-r", action="store_true", help="show whole measure rests in merged staffs", default=False)
     options, args = parser.parse_args ()
     if len (args) == 0: parser.error ('no input file given')
     pad = options.o
@@ -1527,6 +1549,7 @@ if __name__ == '__main__':
             mxm.pageFmtCmd = map (float, options.p.split (','))
             if len (mxm.pageFmtCmd) != 7: raise Exception ('-p needs 7 values')
         except Exception, err: parser.error (err)
+    mxm.gmwr = options.r    # ugly: needs to be globally accessable
 
     abc_header, abc_voice, lyr_block = abc_grammar ()  # compute grammar only once per file set
     fnmext_list = []
