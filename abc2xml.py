@@ -895,6 +895,7 @@ class MusicXml:
             clef, gtrans = 0, 0
             clefn = re.search (r'alto1|alto2|alto4|alto|tenor|bass3|bass|treble|perc|none', field)
             clefm = re.search (r"(?:^m=| m=|middle=)([A-Ga-g])([,']*)", field)
+            trans_oct2 = re.search (r'octave=([-+]\d)', field)
             trans = re.search (r'(?:^t=| t=|transpose=)(-?[\d]+)', field)
             trans_oct = re.search (r'([+-^_])8', field)
             cue_onoff = re.search (r'cue=(on|off)', field)
@@ -917,6 +918,9 @@ class MusicXml:
                     n = trans_oct.group (1) in '-_' and -1 or 1
                     addElemT (c, 'clef-octave-change', str (n), lev + 2) # transpose print out
                     if trans_oct.group (1) in '+-': s.gtrans += n   # also transpose all pitches with one octave
+                if trans_oct2:
+                    n = int (trans_oct2.group (1))
+                    s.gtrans += n
                 atts.append ((4, c))
             if trans != None:   # add transposition in semitones
                 e = E.Element ('transpose')
@@ -997,11 +1001,20 @@ class MusicXml:
             elif ftype == 'V':
                 doClef ()
             elif ftype == 'I':
-                miditrans = s.doField_I (ftype, field)
-                if miditrans:   # when "%%MIDI transpose" matched insert 'attribute/transpose/chromatic'
+                xs = s.doField_I (ftype, field)
+                if xs and len (xs) == 1:    # when "%%MIDI transpose" matched insert 'attribute/transpose/chromatic'
                     e = E.Element ('transpose')
-                    addElemT (e, 'chromatic', miditrans, lev + 2)
+                    addElemT (e, 'chromatic', xs[0], lev + 2)  # xs[0] == signed number string given after transpose
                     atts.append ((5, e))
+                if xs and len (xs) == 2:    # repeated occurrence of [I:MIDI] -> instrument change
+                    midchan, midprog = xs
+                    snd = E.Element ('sound')
+                    mi = E.Element ('midi-instrument', id='I-' + s.vid)
+                    addElem (maat, snd, lev)
+                    addElem (snd, mi, lev + 1)
+                    if midchan: addElemT (mi, 'midi-channel', midchan, lev + 2)
+                    if midprog: addElemT (mi, 'midi-program', str (int (midprog) + 1), lev + 2) # compatible with abc2midi
+
             elif ftype == 'Q':
                 s.doTempo (maat, field, lev)
             elif ftype in 'TCOAZNGHRBDFSU':
@@ -1212,28 +1225,17 @@ class MusicXml:
         return sp, len (inst)
 
     def mkPartlist (s, vids, partAttr, lev):
-        def addPartGroup (sym, num, ig):
-            part_name = ''  # group_name of brace group is name of first part
-            xs = [(partAttr [g][0] if g in vids else g) for g in s.groups [ig:]]    # replace vids with part names
-            ys = re.search (r'^{,([^][{}]+),}', ','.join (xs))  # only match inner brace group
-            if ys:          # when the other part names nms[1:] are all empty
-                nms = ys.group (1).split (',')          # names of all parts in brace group
-                if ''.join (nms[1:]) == '': part_name = nms [0]
+        def addPartGroup (sym, num):
             pg = E.Element ('part-group', number=str (num), type='start')
             addElem (partlist, pg, lev + 1)
-            if part_name:
-                addElemT (pg, 'group-name', part_name, lev + 2)
-                vid = s.groups [ig + 1]                 # vid of the first voice in the group
-                name, subnm, midiprg = partAttr [vid]   # clear name of first voice
-                partAttr [vid] = ('', subnm, midiprg)
             addElemT (pg, 'group-symbol', sym, lev + 2)
             addElemT (pg, 'group-barline', 'yes', lev + 2)
         partlist = E.Element ('part-list')
         g_num = 0       # xml group number
         nInstrs = []    # number of instruments in each part
-        for i, g in enumerate (s.groups or vids):   # brace/bracket or abc_voice_id
-            if   g == '[': g_num += 1; addPartGroup ('bracket', g_num, i)
-            elif g == '{': g_num += 1; addPartGroup ('brace', g_num, i)
+        for g in (s.groups or vids):    # brace/bracket or abc_voice_id
+            if   g == '[': g_num += 1; addPartGroup ('bracket', g_num)
+            elif g == '{': g_num += 1; addPartGroup ('brace', g_num)
             elif g in '}]':
                 pg = E.Element ('part-group', number=str (g_num), type='stop')
                 addElem (partlist, pg, lev + 1)
@@ -1276,16 +1278,20 @@ class MusicXml:
         elif x.startswith ('topmargin'): readPfmt (x, 5)
         elif x.startswith ('botmargin'): readPfmt (x, 6)
         elif x.startswith ('MIDI'):
-            r = re.search (r'program *(\d*) +(\d+)', x)
-            if r:
-                ch, prg = r.groups ()   # channel nr or '', program nr
-                s.midprg[1] = prg
-                if ch: s.midprg[0] = ch
-            r = re.search (r'channel\D*(\d+)', x)
-            if r:
-                s.midprg[0] = r.group (1)
+            r1 = re.search (r'program *(\d*) +(\d+)', x)
+            r2 = re.search (r'channel\D*(\d+)', x)
+            if r1: ch, prg = r1.groups ()        # channel nr or '', program nr
+            if r2: ch, prg = r2.group (1), ''    # channel nr only
+            if r1 or r2:
+                if s.midprg[1] == '': # no instrument defined yet
+                    s.midprg[1] = prg
+                    if ch: s.midprg[0] = ch
+                elif ch and s.midprg[0] == '':  # no channel defined yet
+                    s.midprg[0] = ch
+                else:   # repeated midi def -> insert instument change
+                    return [ch, prg]
             r = re.search (r'transpose[^-\d]*(-?\d+)', x)
-            if r: return r.group (1)
+            if r: return [r.group (1)]
         else: info ('skipped I-field: %s' % x)
 
     def doHeaderField (s, fld, attrmap):
@@ -1453,6 +1459,7 @@ class MusicXml:
             pid = 'P%s' % vid       # let part id start with an alpha
             s.vid = vid             # avoid parameter passing, needed in mkNote for instrument id
             part = s.mkPart (vce, pid, lev + 1, attrmap)
+            if 'Q' in attrmap: del attrmap ['Q']    # header tempo only in first part
             parts.append (part)
             vids.append (vid)
             partAttr [vid] = (pname, psubnm, s.midprg)
