@@ -12,7 +12,7 @@ without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
 See the GNU General Public License for more details. <http://www.gnu.org/licenses/gpl.html>.
 '''
 
-from pyparsing import Word, OneOrMore, Optional, Or, Literal, NotAny
+from pyparsing import Word, OneOrMore, Optional, Literal, NotAny
 from pyparsing import Group, oneOf, Suppress, ZeroOrMore, Combine, FollowedBy
 from pyparsing import srange, CharsNotIn, StringEnd, LineEnd, White, Regex
 from pyparsing import nums, alphas, alphanums, ParseException, Forward
@@ -20,7 +20,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 56
+VERSION = 57
 
 def info (s, warn=1):
     x = (warn and '-- ' or '') + s
@@ -364,7 +364,7 @@ def mkTmod (tmnum, tmden, lev):
     addElemT (tmod, 'normal-notes', str (tmden), lev + 1)
     return tmod
 
-def addDirection (parent, elem, lev, subelms=[], placement='below', cue_on=0):
+def addDirection (parent, elem, lev, gstaff, subelms=[], placement='below', cue_on=0):
     dir = E.Element ('direction', placement=placement)
     addElem (parent, dir, lev)
     typ = E.Element ('direction-type')
@@ -372,6 +372,7 @@ def addDirection (parent, elem, lev, subelms=[], placement='below', cue_on=0):
     addElem (typ, elem, lev + 2)
     for subel in subelms: addElem (elem, subel, lev + 3)
     if cue_on: addElem (dir, E.Element ('level', size='cue'), lev + 1)
+    if gstaff: addElemT (dir, 'staff', str (gstaff), lev + 1)
     return dir
 
 def removeElems (root_elem, parent_str, elem_str):
@@ -495,7 +496,7 @@ def splitHeaderVoices (abctext):
         voices.append ((id, vce_lyr))
     return header, voices
 
-def mergeMeasure (m1, m2, slur_offset, voice_offset):
+def mergeMeasure (m1, m2, slur_offset, voice_offset, is_grand=0):
     slurs = m2.findall ('note/notations/slur')
     for slr in slurs:
         slrnum = int (slr.get ('number')) + slur_offset 
@@ -514,7 +515,9 @@ def mergeMeasure (m1, m2, slur_offset, voice_offset):
     dur1 -= sum (int (b.text) for b in m1.findall ('backup/duration'))
     nns, es = 0, []             # nns = number of real notes in m2
     for e in m2.getchildren (): # scan all elements of m2
-        if e.tag == 'attributes': continue
+        if e.tag == 'attributes':
+            if not is_grand: continue # no attribute merging for normal voices
+            else: nns += 1       # but we do merge (clef) attributes for a grand staff
         if e.tag == 'print': continue
         if e.tag == 'note' and (mxm.gmwr or e.find ('rest') == None): nns += 1
         es.append (e)           # buffer elements to be merged
@@ -525,21 +528,35 @@ def mergeMeasure (m1, m2, slur_offset, voice_offset):
             addElemT (b, 'duration', str (dur1), level=4)
         for e in es: addElem (m1, e, level=3)   # merge buffered elements of m2
 
-def mergePartList (parts):
-    p1 = parts[0]
-    for p2 in parts[1:]:
-        if len (p1) < len (p2): p1, p2 = p2, p1
+def mergePartList (parts, is_grand=0):  # merge parts, make grand staff when is_grand true
+
+    def addAttrNums (part, num):        # add staff number to all clef attributes in part
+        xs = [(m, e) for m in part.findall ('measure') for e in m.findall ('attributes')]
+        for m, e in xs:
+            for c in e.getchildren ():  # for the time being we only do clef attributes
+                if c.tag == 'clef': c.set ('number', str (num)) # add staff number to clef
+                elif num > 1:       e.remove (c)                # only merge clef attrinutes for higher staff numbers
+            if len (e.getchildren ()) == 0: m.remove (e)        # remove empty attributes
+
+    staffnums = range (1, len (parts) + 1)
+    p1, s1 = parts[0], staffnums [0]
+    if is_grand: addAttrNums (p1, s1)   # add staff number to attributes for grand staff
+    for p2, s2 in zip (parts[1:], staffnums[1:]):
+        if is_grand: addAttrNums (p2, s2)                   # add staff number to attributes
+        for i in range (len (p1) + 1, len (p2) + 1):         # second part longer than first one
+            maat = E.Element ('measure', number = str(i))   # append empty measures
+            addElem (p1, maat, 2)
         slurs = p1.findall ('measure/note/notations/slur')  # find highest slur num in first part
         slur_max = max ([int (slr.get ('number')) for slr in slurs] + [0])
         vs = p1.findall ('measure/note/voice')              # all voice number elements in first part
         vnum_max = max ([int (v.text) for v in vs] + [0])   # highest voice number in first part
         for im, m2 in enumerate (p2.findall ('measure')):   # merge all measures of p2 into p1
-            mergeMeasure (p1[im], m2, slur_max, vnum_max)   # may change slur numbers in p1
+            mergeMeasure (p1[im], m2, slur_max, vnum_max, is_grand) # may change slur numbers in p1
     return p1
 
-def mergeParts (parts, vids, staves):
-    if not staves: return parts   # no voice mapping
-    partsnew, partlistnew = [], []
+def mergeParts (parts, vids, staves, is_grand=0):
+    if not staves: return parts, vids   # no voice mapping
+    partsnew, vidsnew = [], []
     for voice_ids in staves:
         pixs = []
         for vid in voice_ids:
@@ -547,9 +564,11 @@ def mergeParts (parts, vids, staves):
             else: info ('score partname %s does not exist' % vid)
         if pixs:
             xparts = [parts[pix] for pix in pixs]
-            mergedpart = mergePartList (xparts)
+            if len (xparts) > 1: mergedpart = mergePartList (xparts, is_grand)
+            else:                mergedpart = xparts [0]
             partsnew.append (mergedpart)
-    return partsnew
+            vidsnew.append (vids [pixs[0]])
+    return partsnew, vidsnew
 
 def mergePartMeasure (part, msre, ovrlaynum):               # merge msre into last measure of part, only for overlays
     slurs = part.findall ('measure/note/notations/slur')    # find highest slur num in part
@@ -615,8 +634,12 @@ class MusicXml:
         s.nextdecos = []    # decorations for the next note
         s.prevmsre = None   # the previous measure
         s.supports_tag = 0  # issue supports-tag in xml file when abc uses explicit linebreaks
+        s.staveDefs = []    # collected %%staves or %%score instructions from score
         s.staves = []       # staves = [[voice names to be merged into one stave]]
         s.groups = []       # list of merged part names with interspersed {[ and }]
+        s.grands = []       # [[vid1, vid2, ..], ...] voiceIds to be merged in a grand staff
+        s.gStaffNums = {}   # map each voice id in a grand staff to a staff number
+        s.gNstaves = {}     # map each voice id in a grand staff to total number of staves
         s.pageFmtAbc = []   # formatting from abc directives
         s.mdur = (4,4)      # duration of one measure
         s.gtrans = 0        # octave transposition (by clef)
@@ -711,6 +734,8 @@ class MusicXml:
             if s.ntup == 0:             # last tuplet note (and possible chord notes there after)
                 if rdvs: tupnotation = 'stop'   # only insert notation in the real note (rdvs > 0)
                 s.cmpNormType (rdvs, lev + 1)   # compute and/or add normal-type elements (-> s.ntype)
+        gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
+        if gstaff: addElemT (nt, 'staff', str (gstaff), lev + 1)
         s.doBeams (n, nt, den, lev + 1)
         s.doNotations (n, ptup, alter, tupnotation, tstop, nt, lev + 1)
         if n.objs: s.doLyr (n, nt, lev + 1)
@@ -865,26 +890,27 @@ class MusicXml:
         s.prevNote = None
 
     def staffDecos (s, decos, maat, lev, bardecos=0):
+        gstaff = s.gStaffNums.get (s.vid, 0)        # staff number of the current voice        
         for d in decos:
             d = s.usrSyms.get (d, d).strip ('!+')   # try to replace user defined symbol
             if d in s.dynaMap:
                 dynel = E.Element ('dynamics')
-                addDirection (maat, dynel, lev, [E.Element (d)], 'below', s.gcue_on)
+                addDirection (maat, dynel, lev, gstaff, [E.Element (d)], 'below', s.gcue_on)
             elif d in s.wedgeMap:  # wedge
                 if ')' in d: type = 'stop'
                 else: type = 'crescendo' if '<' in d or 'crescendo' in d else 'diminuendo'
-                addDirection (maat, E.Element ('wedge', type=type), lev)
+                addDirection (maat, E.Element ('wedge', type=type), lev, gstaff)
             elif d in ['coda', 'segno']:
                 if bardecos: s.bardecos.append (d)  # postpone to begin next measure
                 else:
                     text, attr, val = s.capoMap [d]
-                    dir = addDirection (maat, E.Element (text), lev, placement='above')
+                    dir = addDirection (maat, E.Element (text), lev, gstaff, placement='above')
                     sound = E.Element ('sound'); sound.set (attr, val)
                     addElem (dir, sound, lev + 1)
             elif d in s.capoMap:
                 text, attr, val = s.capoMap [d]
                 words = E.Element ('words'); words.text = text
-                dir = addDirection (maat, words, lev, placement='above')
+                dir = addDirection (maat, words, lev, gstaff, placement='above')
                 sound = E.Element ('sound'); sound.set (attr, val)
                 addElem (dir, sound, lev + 1)
             elif d == '(': s.slurbeg += 1   # start slur on next note
@@ -921,11 +947,11 @@ class MusicXml:
                 if trans_oct2:
                     n = int (trans_oct2.group (1))
                     s.gtrans += n
-                atts.append ((4, c))
+                atts.append ((7, c))
             if trans != None:   # add transposition in semitones
                 e = E.Element ('transpose')
                 addElemT (e, 'chromatic', str (trans.group (1)), lev + 3)
-                atts.append ((5, e))
+                atts.append ((9, e))
             if cue_onoff: s.gcue_on = cue_onoff.group (1) == 'on'
         atts = []               # collect xml attribute elements [(order-number, xml-element), ..]
         for ftype, field in fieldmap.items ():
@@ -935,6 +961,10 @@ class MusicXml:
                 d = E.Element ('divisions')
                 d.text = field
                 atts.append ((1, d))
+            elif ftype == 'gstaff':  # make grand staff
+                e = E.Element ('staves')
+                e.text = str (field)
+                atts.append ((4, e))
             elif ftype == 'M':
                 if field == 'none': continue
                 if field == 'C': field = '4/4'
@@ -1005,7 +1035,7 @@ class MusicXml:
                 if xs and len (xs) == 1:    # when "%%MIDI transpose" matched insert 'attribute/transpose/chromatic'
                     e = E.Element ('transpose')
                     addElemT (e, 'chromatic', xs[0], lev + 2)  # xs[0] == signed number string given after transpose
-                    atts.append ((5, e))
+                    atts.append ((9, e))
                 if xs and len (xs) == 2:    # repeated occurrence of [I:MIDI] -> instrument change
                     midchan, midprog = xs
                     snd = E.Element ('sound')
@@ -1029,6 +1059,7 @@ class MusicXml:
                 addElem (att, att_elem, lev + 1)
 
     def doTempo (s, maat, field, lev):
+        gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
         t = re.search (r'(\d)/(\d\d?)\s*=\s*([.\d]+)|([.\d]+)', field)
         if not t: return
         try:
@@ -1042,7 +1073,7 @@ class MusicXml:
         metro = E.Element ('metronome')
         u = E.Element ('beat-unit'); u.text = s.typeMap [4 * den]
         pm = E.Element ('per-minute'); pm.text = '%.2f' % upm
-        dir = addDirection (maat, metro, lev, [u, pm], placement='above')
+        dir = addDirection (maat, metro, lev, gstaff, [u, pm], placement='above')
         sound = E.Element ('sound'); sound.set ('tempo', '%.2f' % qpm)
         addElem (dir, sound, lev + 1)
 
@@ -1154,7 +1185,8 @@ class MusicXml:
                 place = 'above' if pos == '^' else 'below'
                 words = E.Element ('words')
                 words.text = text
-                addDirection (maat, words, lev + 1, placement=place)
+                gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
+                addDirection (maat, words, lev + 1, gstaff, placement=place)
             elif x.name == 'inline':
                 fieldtype, fieldval = x.t[:2]
                 s.doFields (maat, {fieldtype:fieldval}, lev + 1)
@@ -1173,7 +1205,7 @@ class MusicXml:
         s.prevmsre = maat
         return maat, overlay
 
-    def mkPart (s, maten, id, lev, attrs):
+    def mkPart (s, maten, id, lev, attrs, nstaves):
         s.slurstack = []
         s.unitLcur = s.unitL    # set the default unit length at begin of each voice
         s.curVolta = ''
@@ -1184,7 +1216,10 @@ class MusicXml:
         s.gtrans = 0            # reset octave transposition (by clef)
         part = E.Element ('part', id=id)
         s.overlayVnum = 0       # overlay voice number to relate ties that extend from one overlayed measure to the next
-        msre, overlay = s.mkMeasure (1, maten[0], lev + 1, attrs)
+        gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
+        attrs_cpy = attrs.copy ()   # don't change attrs itself in next line
+        if gstaff == 1: attrs_cpy ['gstaff'] = nstaves  # make a grand staff
+        msre, overlay = s.mkMeasure (1, maten[0], lev + 1, attrs_cpy)
         addElem (part, msre, lev + 1)
         for i, maat in enumerate (maten[1:]):
             s.overlayVnum = s.overlayVnum + 1 if overlay else 0
@@ -1257,19 +1292,19 @@ class MusicXml:
                 s.pageFmtAbc [n] = float (x) * u   # convert ABC values to millimeters
             else: info ('error in page format: %s' % x)
 
-        if x.startswith ('score') or x.startswith ('staves'):   # extract voice mapping
-            if s.staves != [] or s.groups != []:
-                info ('%%%%%s dropped, multiple stave mappings not supported' % x)
-                return
-            idchrs = alphanums + '_'                            # chars allowed in a voice_id
-            x = x.replace ('score','').replace ('staves','').replace ('|',' ')
-            r3 = Word (idchrs) | Suppress ('(') + OneOrMore (Word (idchrs)) + Suppress (')')
-            s.staves = [res[0].asList () for res in r3.scanString (x)]
-            r4 = Suppress ('(') + OneOrMore (Word (idchrs)) + Suppress (')')    # voice group == staff
-            r4.setParseAction (lambda t: ' ' + t[0] + ' ')      # replace voice group by first voice -> staff id
-            r5 = Word (idchrs) | oneOf ('[ ] { }')              # scan part names and braces/brackets
-            for res in r5.scanString (r4.transformString (x)):  # list of merged part names
-                s.groups.extend (res[0].asList ())              # with interspersed {[ and }]
+        if x.startswith ('score') or x.startswith ('staves'):
+            s.staveDefs += [x]          # collect all voice mappings
+        elif x.startswith ('staff'):    # set new staff number of the current voice
+            r1 = re.search (r'([+-]?)(\d)', x)
+            if r1:
+                sign = r1.group (1)
+                num = int (r1.group (2))
+                gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
+                if sign:                                # relative staff number
+                    num = (sign == '-') and gstaff - num or gstaff + num
+                if gstaff: gstaff = num
+                if gstaff > 0 and gstaff <= s.gNstaves [s.vid]:
+                    s.gStaffNums [s.vid] = gstaff
         elif x.startswith ('scale'): readPfmt (x, 0)
         elif x.startswith ('pageheight'): readPfmt (x, 1)
         elif x.startswith ('pagewidth'): readPfmt (x, 2)
@@ -1293,6 +1328,67 @@ class MusicXml:
             r = re.search (r'transpose[^-\d]*(-?\d+)', x)
             if r: return [r.group (1)]
         else: info ('skipped I-field: %s' % x)
+
+    def parseStaveDef (s, vdefs):
+        if not s.staveDefs: return
+        for x in s.staveDefs [1:]: info ('%%%%%s dropped, multiple stave mappings not supported' % x)
+        x = s.staveDefs [0]                                 # only the first %%score is honoured
+        vceId = Word (alphanums + '_')                      # word with chars allowed in a voice_id
+        x = x.replace ('score','').replace ('staves','').replace ('|',' ')
+        r3 = vceId | Suppress ('(') + OneOrMore (vceId) + Suppress (')')
+        s.staves = [res[0].asList () for res in r3.scanString (x)]
+
+        r7 = vceId | oneOf ('[ ] { }') | Suppress ('(') + OneOrMore (vceId) + Suppress (')')
+        r7.setParseAction (lambda t: ' ' + t[0] + ' ')      # replace voice group by first voice -> staff id
+        groupstr = r7.transformString (x.replace ('\]',']'))
+        r6 = vceId | Suppress ('{') + OneOrMore (vceId) + Suppress ('}') # grand staff candidates
+        s.grands = [res[0].asList () for res in r6.scanString (groupstr)]
+
+        gnew = []   # correct s.grands for rejected grand staff candidates
+        gstrnew = groupstr.split () # also prepare correcting s.groups
+        for xs in s.grands: # accepted candidates <== (first part has name other parts have no name)
+            nms = [vdefs [x][0]for x in xs if x in vdefs]
+            if len (xs) == 1: 
+                gnew.append (xs)        # no grand candidate, single part
+            elif nms[0] and not ''.join (nms [1:]): # first part name set and other part names blank
+                gnew.append (xs)        # accept candidate
+                ix = gstrnew.index (xs[0])
+                gstrnew [ix-1] = '{|'   # mark begin accepted grand staff
+            else:                       # reject candidate, group xs -> single parts [x]
+                for x in xs: gnew.append ([x])
+        s.grands = gnew
+
+        groupstr = ' '.join (gstrnew)   # correct s.groups for rejected grand staff candidates
+        r8 = vceId | Suppress ('{|') + OneOrMore (vceId) + Suppress ('}') # only accepted grand staffs recognized
+        r8.setParseAction (lambda t: ' ' + t[0] + ' ')      # replace voice group by first voice -> staff id
+        s.groups = r8.transformString (groupstr).split ()
+
+        vce_groups = [vids for vids in s.staves if len (vids) > 1]  # all voice groups
+        d = {}                                              # for each voice group: map first voice id -> all merged voice ids
+        for vgr in vce_groups: d [vgr[0]] = vgr
+        for gstaff in s.grands:                             # for all grand staves
+            if len (gstaff) == 1: continue                  # skip single parts
+            for v, stf_num in zip (gstaff, range (1, len (gstaff) + 1)):
+                for vx in d.get (v, [v]):                   # allocate staff numbers
+                    s.gStaffNums [vx] = stf_num             # to all constituant voices
+                    s.gNstaves [vx] = len (gstaff)          # also remember total number of staves
+
+    def voiceNamesAndMaps (s, ps):  # get voice names and mappings
+        vdefs = {}
+        for vid, vcedef, vce in ps: # vcedef == emtpy of first pObj == voice definition
+            pname, psubnm = '', ''  # part name and abbreviation
+            if not vcedef:          # simple abc without voice definitions
+                vdefs [vid] =  pname, psubnm, ''
+            else:                   # abc with voice definitions
+                if vid != vcedef.t[1]: info ('voice ids unequal: %s (reg-ex) != %s (grammar)' % (vid, vcedef.t[1]))
+                rn = re.search (r'(?:name|nm)="([^"]*)"', vcedef.t[2])
+                if rn: pname = rn.group (1)
+                rn = re.search (r'(?:subname|snm|sname)="([^"]*)"', vcedef.t[2])
+                if rn: psubnm = rn.group (1)
+                vdefs [vid] =  pname, psubnm, vcedef.t[2]
+            xs = [pObj.t[1] for maat in vce for pObj in maat if pObj.name == 'inline']  # all inline statements in vce
+            s.staveDefs += [x for x in xs if x.startswith ('score') or x.startswith ('staves')] # filter %%score and %%staves
+        return vdefs
 
     def doHeaderField (s, fld, attrmap):
         type, value = fld.t[:2]
@@ -1443,27 +1539,23 @@ class MusicXml:
             else:
                 info ('unexpected header item: %s' % res)
 
+        vdefs = s.voiceNamesAndMaps (ps)
+        s.parseStaveDef (vdefs)
+
         lev = 0
         vids, parts, partAttr = [], [], {}
-        for vid, vcedef, vce in ps: # vcedef == first voice inline field
-            pname, psubnm = '', ''  # part name and abbreviation
-            if not vcedef:          # simple abc without voice definitions
-                attrmap ['V'] = ''
-            else:                   # abc with voice definitions
-                if vid != vcedef.t[1]: info ('voice ids unequal: %s (reg-ex) != %s (grammar)' % (vid, vcedef.t[1]))
-                rn = re.search (r'(?:name|nm)="([^"]*)"', vcedef.t[2])
-                if rn: pname = rn.group (1)
-                rn = re.search (r'(?:subname|snm|sname)="([^"]*)"', vcedef.t[2])
-                if rn: psubnm = rn.group (1)
-                attrmap ['V'] = vcedef.t[2]
-            pid = 'P%s' % vid       # let part id start with an alpha
-            s.vid = vid             # avoid parameter passing, needed in mkNote for instrument id
-            part = s.mkPart (vce, pid, lev + 1, attrmap)
+        for vid, _, vce in ps:          # voice id, voice parse tree
+            pname, psubnm, voicedef = vdefs [vid]   # part name
+            attrmap ['V'] = voicedef    # abc text of first voice definition (after V:vid) or empty
+            pid = 'P%s' % vid           # let part id start with an alpha
+            s.vid = vid                 # avoid parameter passing, needed in mkNote for instrument id
+            part = s.mkPart (vce, pid, lev + 1, attrmap, s.gNstaves.get (vid, 0))
             if 'Q' in attrmap: del attrmap ['Q']    # header tempo only in first part
             parts.append (part)
             vids.append (vid)
             partAttr [vid] = (pname, psubnm, s.midprg)
-        parts = mergeParts (parts, vids, s.staves)  # merge parts into staves as indicated by %%score
+        parts, vidsnew = mergeParts (parts, vids, s.staves) # merge parts into staves as indicated by %%score
+        parts, _ = mergeParts (parts, vidsnew, s.grands, 1) # merge grand staves
 
         s.mkIdentification (score, lev)
         s.mkDefaults (score, lev + 1)
