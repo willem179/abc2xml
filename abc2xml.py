@@ -530,20 +530,18 @@ def mergeMeasure (m1, m2, slur_offset, voice_offset, is_grand=0):
 
 def mergePartList (parts, is_grand=0):  # merge parts, make grand staff when is_grand true
 
-    def addAttrNums (part, num):        # add staff number to all clef attributes in part
+    def delAttrs (part):                # for the time being we only keep clef attributes
         xs = [(m, e) for m in part.findall ('measure') for e in m.findall ('attributes')]
         for m, e in xs:
-            for c in e.getchildren ():  # for the time being we only do clef attributes
-                if c.tag == 'clef': c.set ('number', str (num)) # add staff number to clef
-                elif num > 1:       e.remove (c)                # only merge clef attrinutes for higher staff numbers
-            if len (e.getchildren ()) == 0: m.remove (e)        # remove empty attributes
+            for c in e.getchildren ():
+                if c.tag == 'clef': continue    # keep clef attribute
+                e.remove (c)                    # delete all other attrinutes for higher staff numbers
+            if len (e.getchildren ()) == 0: m.remove (e)    # remove empty attributes element
 
-    staffnums = range (1, len (parts) + 1)
-    p1, s1 = parts[0], staffnums [0]
-    if is_grand: addAttrNums (p1, s1)   # add staff number to attributes for grand staff
-    for p2, s2 in zip (parts[1:], staffnums[1:]):
-        if is_grand: addAttrNums (p2, s2)                   # add staff number to attributes
-        for i in range (len (p1) + 1, len (p2) + 1):         # second part longer than first one
+    p1 = parts[0]
+    for p2 in parts[1:]:
+        if is_grand: delAttrs (p2)                          # delete all attributes except clef
+        for i in range (len (p1) + 1, len (p2) + 1):        # second part longer than first one
             maat = E.Element ('measure', number = str(i))   # append empty measures
             addElem (p1, maat, 2)
         slurs = p1.findall ('measure/note/notations/slur')  # find highest slur num in first part
@@ -938,6 +936,8 @@ class MusicXml:
                 sign, line = s.clefMap [clef]
                 if not sign: return
                 c = E.Element ('clef')
+                gstaff = s.gStaffNums.get (s.vid, 0)        # the current staff number
+                if gstaff: c.set ('number', str (gstaff))   # only add staff number when defined
                 addElemT (c, 'sign', sign, lev + 2)
                 if line: addElemT (c, 'line', line, lev + 2)
                 if trans_oct:
@@ -1295,7 +1295,7 @@ class MusicXml:
         if x.startswith ('score') or x.startswith ('staves'):
             s.staveDefs += [x]          # collect all voice mappings
         elif x.startswith ('staff'):    # set new staff number of the current voice
-            r1 = re.search (r'([+-]?)(\d)', x)
+            r1 = re.search (r'staff *([+-]?)(\d)', x)
             if r1:
                 sign = r1.group (1)
                 num = int (r1.group (2))
@@ -1305,6 +1305,7 @@ class MusicXml:
                 if gstaff: gstaff = num
                 if gstaff > 0 and gstaff <= s.gNstaves [s.vid]:
                     s.gStaffNums [s.vid] = gstaff
+                else: info ('staff number %d should be between 1 and %d:' % (gstaff, s.gNstaves.get (s.vid, 0)))
         elif x.startswith ('scale'): readPfmt (x, 0)
         elif x.startswith ('pageheight'): readPfmt (x, 1)
         elif x.startswith ('pagewidth'): readPfmt (x, 2)
@@ -1333,33 +1334,36 @@ class MusicXml:
         if not s.staveDefs: return
         for x in s.staveDefs [1:]: info ('%%%%%s dropped, multiple stave mappings not supported' % x)
         x = s.staveDefs [0]                                 # only the first %%score is honoured
-        vceId = Word (alphanums + '_')                      # word with chars allowed in a voice_id
+        vceId = Suppress (Optional ('*')) + Word (alphanums + '_')  # word with chars allowed in a voice_id
         x = x.replace ('score','').replace ('staves','').replace ('|',' ')
         r3 = vceId | Suppress ('(') + OneOrMore (vceId) + Suppress (')')
         s.staves = [res[0].asList () for res in r3.scanString (x)]
 
-        r7 = vceId | oneOf ('[ ] { }') | Suppress ('(') + OneOrMore (vceId) + Suppress (')')
+        r7 = vceId | oneOf ('[ ] { {* }') | Suppress ('(') + OneOrMore (vceId) + Suppress (')')
         r7.setParseAction (lambda t: ' ' + t[0] + ' ')      # replace voice group by first voice -> staff id
         groupstr = r7.transformString (x.replace ('\]',']'))
-        r6 = vceId | Suppress ('{') + OneOrMore (vceId) + Suppress ('}') # grand staff candidates
+        r6 = vceId | oneOf ('{* {') + OneOrMore (vceId) + Suppress ('}') # grand staff candidates
         s.grands = [res[0].asList () for res in r6.scanString (groupstr)]
 
         gnew = []   # correct s.grands for rejected grand staff candidates
         gstrnew = groupstr.split () # also prepare correcting s.groups
-        for xs in s.grands: # accepted candidates <== (first part has name other parts have no name)
-            nms = [vdefs [x][0]for x in xs if x in vdefs]
-            if len (xs) == 1: 
+        for xs in s.grands: # accept candidates when first part has name other parts have no name
+            nms = [vdefs [x][0]for x in xs if x in vdefs]   # voice names of candidate
+            first_bracket, vids = xs[0], xs[1:]     # the first bracket is included in the parse result
+            if len (xs) == 1:
                 gnew.append (xs)        # no grand candidate, single part
+            elif first_bracket == '{*':   # recognize official notation for grand staff
+                gnew.append (vids)      # accept candidate
             elif nms[0] and not ''.join (nms [1:]): # first part name set and other part names blank
-                gnew.append (xs)        # accept candidate
-                ix = gstrnew.index (xs[0])
-                gstrnew [ix-1] = '{|'   # mark begin accepted grand staff
+                gnew.append (vids)      # accept candidate
+                ix = gstrnew.index (vids[0])
+                gstrnew [ix-1] = '{*'   # mark begin accepted grand staff
             else:                       # reject candidate, group xs -> single parts [x]
-                for x in xs: gnew.append ([x])
+                for x in vids: gnew.append ([x])
         s.grands = gnew
 
         groupstr = ' '.join (gstrnew)   # correct s.groups for rejected grand staff candidates
-        r8 = vceId | Suppress ('{|') + OneOrMore (vceId) + Suppress ('}') # only accepted grand staffs recognized
+        r8 = vceId | Suppress ('{*') + OneOrMore (vceId) + Suppress ('}') # only accepted grand staffs recognized
         r8.setParseAction (lambda t: ' ' + t[0] + ' ')      # replace voice group by first voice -> staff id
         s.groups = r8.transformString (groupstr).split ()
 
@@ -1479,6 +1483,7 @@ class MusicXml:
 
     def parse (s, abc_string):
         abctext = abc_string if type (abc_string) == types.UnicodeType else decodeInput (abc_string)
+        abctext = abctext.replace ('[I:staff ','[I:staff')  # avoid false beam breaks
         s.reset ()
         header, voices = splitHeaderVoices (abctext)
         ps = []
@@ -1681,5 +1686,5 @@ if __name__ == '__main__':
             try:                                # convert string abctext -> file pad/fnmNum.xml
                 convert (pad, fnmNum, tune, options.mxl)
             except ParseException, err: pass    # output already printed
-            except Exception, err: info ('an exception occurred.\n%s' % err)
+#            except Exception, err: info ('an exception occurred.\n%s' % err)
     info ('done in %.2f secs' % (time.time () - t_start))
