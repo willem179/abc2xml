@@ -12,7 +12,7 @@ without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
 See the GNU General Public License for more details. <http://www.gnu.org/licenses/gpl.html>.
 '''
 
-from pyparsing import Word, OneOrMore, Optional, Literal, NotAny
+from pyparsing import Word, OneOrMore, Optional, Literal, NotAny, MatchFirst
 from pyparsing import Group, oneOf, Suppress, ZeroOrMore, Combine, FollowedBy
 from pyparsing import srange, CharsNotIn, StringEnd, LineEnd, White, Regex
 from pyparsing import nums, alphas, alphanums, ParseException, Forward
@@ -46,6 +46,21 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     inf_fld = fieldId + Suppress (':') + field_str
     ifield = Suppress ('[') + (X_field | U_field | V_field | inf_fld) + Suppress (']')
     abc_header = OneOrMore (ifield) + StringEnd ()
+
+    #---------------------------------------------------------------------------------
+    # I:score with recursive part groups and {* grand staff marker
+    #---------------------------------------------------------------------------------
+
+    voiceId = Suppress (Optional ('*')) + Word (alphanums + '_')
+    voice_gr = Suppress ('(') + OneOrMore (voiceId | Suppress ('|')) + Suppress (')')
+    simple_part = voiceId | voice_gr | Suppress ('|')
+    grand_staff = oneOf ('{* {') + OneOrMore (simple_part) + Suppress ('}')
+    part = Forward ()
+    part_seq = OneOrMore (part | Suppress ('|'))
+    brace_gr = Suppress ('{') + part_seq + Suppress ('}')
+    bracket_gr = Suppress ('[') + part_seq + Suppress ('\]')    # closing brackets are escaped by splitHeaderVoices
+    part << MatchFirst (simple_part | grand_staff | brace_gr | bracket_gr | Suppress ('|'))
+    abc_scoredef = Suppress (oneOf ('staves score')) + OneOrMore (part)
 
     #---------------------------------------------------------------------------------
     # ABC voice (not white space sensitive, beams detected in note/rest parse actions)
@@ -146,6 +161,12 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     #----------------------------------------------------------------
 
     ifield.setParseAction (lambda t: pObj ('field', t))
+    grand_staff.setParseAction (lambda t: pObj ('grand', t, 1)) # 1 = keep ordered list of results
+    brace_gr.setParseAction (lambda t: pObj ('bracegr', t, 1))
+    bracket_gr.setParseAction (lambda t: pObj ('bracketgr', t, 1))
+    voice_gr.setParseAction (lambda t: pObj ('voicegr', t, 1))
+    voiceId.setParseAction (lambda t: pObj ('vid', t, 1))
+    abc_scoredef.setParseAction (lambda t: pObj ('score', t, 1))
     note_length.setParseAction (lambda t: pObj ('dur', (t[0], (t[2] << len (t[1])) >> 1)))
     chordsym.setParseAction (lambda t: pObj ('chordsym', t))
     chord_root.setParseAction (lambda t: pObj ('root', t))
@@ -181,10 +202,10 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     errors.setParseAction (errorWarn)
     lyr_block   = OneOrMore (lyr_line).leaveWhitespace ()   # after leaveWhiteSpace no more parse actions can be set!!
 
-    return abc_header, abc_voice, lyr_block
+    return abc_header, abc_voice, lyr_block, abc_scoredef
 
 class pObj (object):    # every relevant parse result is converted into a pObj
-    def __init__ (s, name, t):  # t = list of nested parse results
+    def __init__ (s, name, t, seq=0):   # t = list of nested parse results
         s.name = name   # name uniqueliy identifies this pObj
         rest = []       # collect parse results that are not a pObj
         attrs = {}      # new attributes
@@ -197,7 +218,7 @@ class pObj (object):    # every relevant parse result is converted into a pObj
             if len (xs) == 1: xs = xs[0]    # only list if more then one pObj
             setattr (s, name, xs)           # create the new attributes
         s.t = rest      # all nested non-pObj's (mostly literals)
-        s.objs = []     # for nested ordered (lyric) pObj's
+        s.objs = seq and t or []            # for nested ordered (lyric) pObj's
 
     def __repr__ (s):   # make a nice string representation of a pObj
         r = []
@@ -585,6 +606,53 @@ def setFristVoiceNameFromGroup (vids, vdefs): # vids = [vid], vdef = {vid -> (na
             vdefs [vid0] = nm, snm, vdef0   # name of merged group == name of first voice in group (vid0)
             break
     return vdefs
+
+def mkGrand (p, vdefs):             # transform parse subtree into list needed for s.grands
+    xs = []
+    for i, x in enumerate (p.objs): # changing p.objs [i] alters the tree. changing x has no effect on the tree.
+        if type (x) == pObj:
+            us = mkGrand (x, vdefs) # first get transformation results of current pObj
+            if x.name == 'grand':   # x.objs contains ordered list of nested parse results within x
+                vids = [y.objs[0] for y in x.objs[1:]]  # the voice ids in the grand staff
+                nms = [vdefs [u][0] for u in vids if u in vdefs] # the names of those voices
+                accept = sum ([1 for nm in nms if nm]) == 1 # accept as grand staff when only one of the voices has a name
+                if accept or us[0] == '{*':
+                    xs.append (us[1:])      # append voice ids as a list (discard first item '{' or '{*')
+                    vdefs = setFristVoiceNameFromGroup (vids, vdefs)
+                    p.objs [i] = x.objs[1]  # replace voices by first one in the grand group (this modifies the parse tree)
+                else:
+                    xs.extend (us[1:])      # extend current result with all voice ids of rejected grand staff
+            else: xs.extend (us)    # extend current result with transformed pObj
+        else: xs.append (p.t[0])    # append the non pObj (== voice id string)
+    return xs
+
+def mkStaves (p, vdefs):            # transform parse tree into list needed for s.staves
+    xs = []
+    for i, x in enumerate (p.objs): # structure and comments identical to mkGrand
+        if type (x) == pObj:
+            us = mkStaves (x, vdefs)
+            if x.name == 'voicegr':
+                xs.append (us)
+                vids = [y.objs[0] for y in x.objs]
+                vdefs = setFristVoiceNameFromGroup (vids, vdefs)
+                p.objs [i] = x.objs[0]
+            else:
+                xs.extend (us)
+        else:
+            if p.t[0] not in '{*':  xs.append (p.t[0])
+    return xs
+
+def mkGroups (p):                   # transform parse tree into list needed for s.groups
+    xs = []
+    for x in p.objs:
+        if type (x) == pObj:
+            if x.name == 'vid': xs.extend (mkGroups (x))
+            elif x.name == 'bracketgr': xs.extend (['['] + mkGroups (x) + [']'])
+            elif x.name == 'bracegr':   xs.extend (['{'] + mkGroups (x) + ['}'])
+            else: xs.extend (mkGroups (x) + ['}'])  # x.name == 'grand' == rejected grand staff
+        else:
+            xs.append (p.t[0])
+    return xs
 
 class MusicXml:
     typeMap = {1:'long', 2:'breve', 4:'whole', 8:'half', 16:'quarter', 32:'eighth', 64:'16th', 128:'32nd', 256:'64th'}
@@ -1346,39 +1414,11 @@ class MusicXml:
         if not s.staveDefs: return vdefs
         for x in s.staveDefs [1:]: info ('%%%%%s dropped, multiple stave mappings not supported' % x)
         x = s.staveDefs [0]                                 # only the first %%score is honoured
-        vceId = Suppress (Optional ('*')) + Word (alphanums + '_')  # word with chars allowed in a voice_id
-        x = x.replace ('score','').replace ('staves','').replace ('|',' ')
-        r3 = vceId | Suppress ('(') + OneOrMore (vceId) + Suppress (')')
-        s.staves = [res[0].asList () for res in r3.scanString (x)]
-
-        r7 = vceId | oneOf ('[ ] { {* }') | Suppress ('(') + OneOrMore (vceId) + Suppress (')')
-        r7.setParseAction (lambda t: ' ' + t[0] + ' ')      # replace voice group by first voice -> staff id
-        groupstr = r7.transformString (x.replace ('\]',']'))
-        r6 = vceId | oneOf ('{* {') + OneOrMore (vceId) + Suppress ('}') # grand staff candidates
-        s.grands = [res[0].asList () for res in r6.scanString (groupstr)]
-
-        gnew = []   # correct s.grands for rejected grand staff candidates
-        gstrnew = groupstr.split () # also prepare correcting s.groups
-        for xs in s.grands: # accept candidates when first part has name other parts have no name
-            nms = [vdefs [x][0]for x in xs if x in vdefs]   # voice names of candidate
-            first_bracket, vids = xs[0], xs[1:]     # the first bracket is included in the parse result
-            if len (xs) == 1:
-                gnew.append (xs)        # no grand candidate, single part
-            elif first_bracket == '{*':   # recognize official notation for grand staff
-                gnew.append (vids)      # accept candidate
-            elif sum ([1 for nm in nms if nm]) == 1: # one of the parts has a name
-                gnew.append (vids)      # accept candidate
-                ix = gstrnew.index (vids[0])
-                gstrnew [ix-1] = '{*'   # mark begin accepted grand staff
-            else:                       # reject candidate, group xs -> single parts [x]
-                for x in vids: gnew.append ([x])
-        s.grands = gnew
-
-        groupstr = ' '.join (gstrnew)   # correct s.groups for rejected grand staff candidates
-        r8 = vceId | Suppress ('{*') + OneOrMore (vceId) + Suppress ('}') # only accepted grand staffs recognized
-        r8.setParseAction (lambda t: ' ' + t[0] + ' ')      # replace voice group by first voice -> staff id
-        s.groups = r8.transformString (groupstr).split ()
-
+        score = abc_scoredef.parseString (x) [0]
+        f = lambda x: type (x) == types.UnicodeType and [x] or x
+        s.staves = map (f, mkStaves (score, vdefs))
+        s.grands = map (f, mkGrand (score, vdefs))
+        s.groups = mkGroups (score)
         vce_groups = [vids for vids in s.staves if len (vids) > 1]  # all voice groups
         d = {}                                              # for each voice group: map first voice id -> all merged voice ids
         for vgr in vce_groups: d [vgr[0]] = vgr
@@ -1388,9 +1428,6 @@ class MusicXml:
                 for vx in d.get (v, [v]):                   # allocate staff numbers
                     s.gStaffNums [vx] = stf_num             # to all constituant voices
                     s.gNstaves [vx] = len (gstaff)          # also remember total number of staves
-
-        for xs in s.staves: vdefs = setFristVoiceNameFromGroup (xs, vdefs)
-        for xs in s.grands: vdefs = setFristVoiceNameFromGroup (xs, vdefs)
         return vdefs
 
     def voiceNamesAndMaps (s, ps):  # get voice names and mappings
@@ -1622,8 +1659,8 @@ def xml2mxl (pad, fnm, data):   # write xml data to compressed .mxl file
 
 def convert (pad, fnm, abc_string, mxl):
     # these globals should be initialised (as in the __main__ secion) before calling convert
-    global mxm                              # optimisation 1: keep instance of MusicXml
-    global abc_header, abc_voice, lyr_block # optimisation 2: keep computed grammars
+    global mxm                                              # optimisation 1: keep instance of MusicXml
+    global abc_header, abc_voice, lyr_block, abc_scoredef   # optimisation 2: keep computed grammars
     score = mxm.parse (abc_string)
     if pad:
         data = fixDoctype (score, 'utf-8')
@@ -1647,7 +1684,7 @@ if __name__ == '__main__':
     from glob import glob
     import time
     global mxm      # keep instance of MusicXml
-    global abc_header, abc_voice, lyr_block # keep computed grammars
+    global abc_header, abc_voice, lyr_block, abc_scoredef # keep computed grammars
     mxm = MusicXml ()
 
     parser = OptionParser (usage='%prog [-h] [-r] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] <file1> [<file2> ...]', version='version %d' % VERSION)
@@ -1671,7 +1708,7 @@ if __name__ == '__main__':
         except Exception, err: parser.error (err)
     mxm.gmwr = options.r    # ugly: needs to be globally accessable
 
-    abc_header, abc_voice, lyr_block = abc_grammar ()  # compute grammar only once per file set
+    abc_header, abc_voice, lyr_block, abc_scoredef = abc_grammar ()  # compute grammar only once per file set
     fnmext_list = []
     for i in args: fnmext_list += glob (i)
     if not fnmext_list: parser.error ('none of the input files exist')
