@@ -574,6 +574,18 @@ def mergePartMeasure (part, msre, ovrlaynum):               # merge msre into la
     last_msre = part.getchildren ()[-1] # last measure in part
     mergeMeasure (last_msre, msre, slur_max, ovrlaynum)     # voice offset = s.overlayVNum
 
+def setFristVoiceNameFromGroup (vids, vdefs): # vids = [vid], vdef = {vid -> (name, subname, voicedef)}
+    vids = [v for v in vids if v in vdefs]  # only consider defined voices
+    if not vids: return vdefs
+    vid0 = vids [0]                         # first vid of the group
+    _, _, vdef0 = vdefs [vid0]              # keep de voice definition (vdef0) when renaming vid0
+    for vid in vids:
+        nm, snm, vdef = vdefs [vid]
+        if nm:                              # first non empty name encountered will become
+            vdefs [vid0] = nm, snm, vdef0   # name of merged group == name of first voice in group (vid0)
+            break
+    return vdefs
+
 class MusicXml:
     typeMap = {1:'long', 2:'breve', 4:'whole', 8:'half', 16:'quarter', 32:'eighth', 64:'16th', 128:'32nd', 256:'64th'}
     dynaMap = {'p':1,'pp':1,'ppp':1,'f':1,'ff':1,'fff':1,'mp':1,'mf':1,'sfz':1}
@@ -1331,7 +1343,7 @@ class MusicXml:
         else: info ('skipped I-field: %s' % x)
 
     def parseStaveDef (s, vdefs):
-        if not s.staveDefs: return
+        if not s.staveDefs: return vdefs
         for x in s.staveDefs [1:]: info ('%%%%%s dropped, multiple stave mappings not supported' % x)
         x = s.staveDefs [0]                                 # only the first %%score is honoured
         vceId = Suppress (Optional ('*')) + Word (alphanums + '_')  # word with chars allowed in a voice_id
@@ -1354,7 +1366,7 @@ class MusicXml:
                 gnew.append (xs)        # no grand candidate, single part
             elif first_bracket == '{*':   # recognize official notation for grand staff
                 gnew.append (vids)      # accept candidate
-            elif nms[0] and not ''.join (nms [1:]): # first part name set and other part names blank
+            elif sum ([1 for nm in nms if nm]) == 1: # one of the parts has a name
                 gnew.append (vids)      # accept candidate
                 ix = gstrnew.index (vids[0])
                 gstrnew [ix-1] = '{*'   # mark begin accepted grand staff
@@ -1376,6 +1388,10 @@ class MusicXml:
                 for vx in d.get (v, [v]):                   # allocate staff numbers
                     s.gStaffNums [vx] = stf_num             # to all constituant voices
                     s.gNstaves [vx] = len (gstaff)          # also remember total number of staves
+
+        for xs in s.staves: vdefs = setFristVoiceNameFromGroup (xs, vdefs)
+        for xs in s.grands: vdefs = setFristVoiceNameFromGroup (xs, vdefs)
+        return vdefs
 
     def voiceNamesAndMaps (s, ps):  # get voice names and mappings
         vdefs = {}
@@ -1545,7 +1561,7 @@ class MusicXml:
                 info ('unexpected header item: %s' % res)
 
         vdefs = s.voiceNamesAndMaps (ps)
-        s.parseStaveDef (vdefs)
+        vdefs = s.parseStaveDef (vdefs)
 
         lev = 0
         vids, parts, partAttr = [], [], {}
@@ -1686,5 +1702,5 @@ if __name__ == '__main__':
             try:                                # convert string abctext -> file pad/fnmNum.xml
                 convert (pad, fnmNum, tune, options.mxl)
             except ParseException, err: pass    # output already printed
-#            except Exception, err: info ('an exception occurred.\n%s' % err)
+            except Exception, err: info ('an exception occurred.\n%s' % err)
     info ('done in %.2f secs' % (time.time () - t_start))
