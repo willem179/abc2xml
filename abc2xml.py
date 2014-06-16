@@ -20,7 +20,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 57
+VERSION = 58
 
 def info (s, warn=1):
     x = (warn and '-- ' or '') + s
@@ -1001,7 +1001,7 @@ class MusicXml:
             clefm = re.search (r"(?:^m=| m=|middle=)([A-Ga-g])([,']*)", field)
             trans_oct2 = re.search (r'octave=([-+]\d)', field)
             trans = re.search (r'(?:^t=| t=|transpose=)(-?[\d]+)', field)
-            trans_oct = re.search (r'([+-^_])8', field)
+            trans_oct = re.search (r'([+-^_])(8|15)', field)
             cue_onoff = re.search (r'cue=(on|off)', field)
             if clefn:
                 clef = clefn.group ()
@@ -1022,6 +1022,7 @@ class MusicXml:
                 if line: addElemT (c, 'line', line, lev + 2)
                 if trans_oct:
                     n = trans_oct.group (1) in '-_' and -1 or 1
+                    if trans_oct.group (2) == '15': n *= 2  # 8 => 1 octave, 15 => 2 octaves
                     addElemT (c, 'clef-octave-change', str (n), lev + 2) # transpose print out
                     if trans_oct.group (1) in '+-': s.gtrans += n   # also transpose all pitches with one octave
                 if trans_oct2:
@@ -1329,11 +1330,8 @@ class MusicXml:
             si = E.Element ('score-instrument', id='I-'+id)
             addElemT (si, 'instrument-name', naam, lev + 2)
             mi = E.Element ('midi-instrument', id='I-'+id)
-            dflt_channel = vids_p.index (id) + 1        # xml midi chan and prog start with 1
-            addElemT (mi, 'midi-channel', midchan or str (dflt_channel), lev + 2)
+            if midchan: addElemT (mi, 'midi-channel', midchan, lev + 2)
             if midprog: addElemT (mi, 'midi-program', str (int (midprog) + 1), lev + 2) # compatible with abc2midi
-            addElemT (mi, 'volume', '80', lev + 2)
-            addElemT (mi, 'pan', '0', lev + 2)
             inst.append ((si, mi))
         for si, mi in inst: addElem (sp, si, lev + 1)
         for si, mi in inst: addElem (sp, mi, lev + 1)
@@ -1374,6 +1372,7 @@ class MusicXml:
 
         if x.startswith ('score') or x.startswith ('staves'):
             s.staveDefs += [x]          # collect all voice mappings
+        elif x.startswith ('staffwidth'): info ('skipped I-field: %s' % x)
         elif x.startswith ('staff'):    # set new staff number of the current voice
             r1 = re.search (r'staff *([+-]?)(\d)', x)
             if r1:
@@ -1382,10 +1381,14 @@ class MusicXml:
                 gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
                 if sign:                                # relative staff number
                     num = (sign == '-') and gstaff - num or gstaff + num
-                if gstaff: gstaff = num
-                if gstaff > 0 and gstaff <= s.gNstaves [s.vid]:
-                    s.gStaffNums [s.vid] = gstaff
-                else: info ('staff number %d should be between 1 and %d:' % (gstaff, s.gNstaves.get (s.vid, 0)))
+                else:                                   # absolute abc staff number
+                    try: vabc = s.staves [num - 1][0]   # vid of (first voice of) abc-staff num
+                    except: vabc = 0; info ('abc staff %s does not exist' % num)
+                    num = s.gStaffNumsOrg.get (vabc, 0) # xml staff number of abc-staff num
+                if gstaff and num > 0 and num <= s.gNstaves [s.vid]:
+                    s.gStaffNums [s.vid] = num
+                else: info ('could not relocate to staff: %s' % r1.group ())
+            else: info ('not a valid staff redirection: %s' % x)
         elif x.startswith ('scale'): readPfmt (x, 0)
         elif x.startswith ('pageheight'): readPfmt (x, 1)
         elif x.startswith ('pagewidth'): readPfmt (x, 2)
@@ -1428,6 +1431,7 @@ class MusicXml:
                 for vx in d.get (v, [v]):                   # allocate staff numbers
                     s.gStaffNums [vx] = stf_num             # to all constituant voices
                     s.gNstaves [vx] = len (gstaff)          # also remember total number of staves
+        s.gStaffNumsOrg = s.gStaffNums.copy ()              # keep original allocation for abc -> xml staff map
         return vdefs
 
     def voiceNamesAndMaps (s, ps):  # get voice names and mappings
