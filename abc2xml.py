@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 # coding=latin-1
 '''
 Copyright (C) 2012: Willem G. Vree
