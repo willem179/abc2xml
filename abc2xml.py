@@ -21,7 +21,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 58
+VERSION = 59
 
 def info (s, warn=1):
     x = (warn and '-- ' or '') + s
@@ -40,8 +40,8 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     field_str.setParseAction (lambda t: t[0].strip ())  # and strip spacing
 
     userdef_symbol  = Word (srange ('[H-Wh-w~]'), exact=1)
-    fieldId = oneOf ('K L M Q P I T C O A Z N G H R B D F S E r') # info fields
-    X_field = Literal ('X') + Suppress (':') + number + field_str
+    fieldId = oneOf ('K L M Q P I T C O A Z N G H R B D F S E r Y') # info fields
+    X_field = Literal ('X') + Suppress (':') + field_str
     U_field = Literal ('U') + Suppress (':') + userdef_symbol + Suppress ('=') + field_str
     V_field = Literal ('V') + Suppress (':') + Word (alphanums + '_') + field_str
     inf_fld = fieldId + Suppress (':') + field_str
@@ -497,6 +497,7 @@ def splitHeaderVoices (abctext):
         while i < len (xs):             # xs = ['', V-field, voice abc, V-field, voice abc, ...]
             vce, abc = xs[i:i+2]
             id = r1.search (vce).group (1)                  # get voice ID from V-field
+            if not id: id, vce = '1', '[V:1]'               # voice def has no ID
             vmap[id] = vmap.get (id, []) + [vce, abc]       # collect abc-text for each voice id (include V-fields)
             if id not in vorder: vorder [id] = i            # store document order of first occurrence of voice id
             i += 2
@@ -518,7 +519,7 @@ def splitHeaderVoices (abctext):
         voices.append ((id, vce_lyr))
     return header, voices
 
-def mergeMeasure (m1, m2, slur_offset, voice_offset, is_grand=0):
+def mergeMeasure (m1, m2, slur_offset, voice_offset, rOpt, is_grand=0):
     slurs = m2.findall ('note/notations/slur')
     for slr in slurs:
         slrnum = int (slr.get ('number')) + slur_offset 
@@ -541,7 +542,7 @@ def mergeMeasure (m1, m2, slur_offset, voice_offset, is_grand=0):
             if not is_grand: continue # no attribute merging for normal voices
             else: nns += 1       # but we do merge (clef) attributes for a grand staff
         if e.tag == 'print': continue
-        if e.tag == 'note' and (mxm.gmwr or e.find ('rest') == None): nns += 1
+        if e.tag == 'note' and (rOpt or e.find ('rest') == None): nns += 1
         es.append (e)           # buffer elements to be merged
     if nns > 0:                 # only merge if m2 contains any real notes
         if dur1 > 0:            # only insert backup if duration of m1 > 0
@@ -550,7 +551,7 @@ def mergeMeasure (m1, m2, slur_offset, voice_offset, is_grand=0):
             addElemT (b, 'duration', str (dur1), level=4)
         for e in es: addElem (m1, e, level=3)   # merge buffered elements of m2
 
-def mergePartList (parts, is_grand=0):  # merge parts, make grand staff when is_grand true
+def mergePartList (parts, rOpt, is_grand=0):    # merge parts, make grand staff when is_grand true
 
     def delAttrs (part):                # for the time being we only keep clef attributes
         xs = [(m, e) for m in part.findall ('measure') for e in m.findall ('attributes')]
@@ -571,10 +572,10 @@ def mergePartList (parts, is_grand=0):  # merge parts, make grand staff when is_
         vs = p1.findall ('measure/note/voice')              # all voice number elements in first part
         vnum_max = max ([int (v.text) for v in vs] + [0])   # highest voice number in first part
         for im, m2 in enumerate (p2.findall ('measure')):   # merge all measures of p2 into p1
-            mergeMeasure (p1[im], m2, slur_max, vnum_max, is_grand) # may change slur numbers in p1
+            mergeMeasure (p1[im], m2, slur_max, vnum_max, rOpt, is_grand) # may change slur numbers in p1
     return p1
 
-def mergeParts (parts, vids, staves, is_grand=0):
+def mergeParts (parts, vids, staves, rOpt, is_grand=0):
     if not staves: return parts, vids   # no voice mapping
     partsnew, vidsnew = [], []
     for voice_ids in staves:
@@ -584,17 +585,17 @@ def mergeParts (parts, vids, staves, is_grand=0):
             else: info ('score partname %s does not exist' % vid)
         if pixs:
             xparts = [parts[pix] for pix in pixs]
-            if len (xparts) > 1: mergedpart = mergePartList (xparts, is_grand)
+            if len (xparts) > 1: mergedpart = mergePartList (xparts, rOpt, is_grand)
             else:                mergedpart = xparts [0]
             partsnew.append (mergedpart)
             vidsnew.append (vids [pixs[0]])
     return partsnew, vidsnew
 
-def mergePartMeasure (part, msre, ovrlaynum):               # merge msre into last measure of part, only for overlays
+def mergePartMeasure (part, msre, ovrlaynum, rOpt):         # merge msre into last measure of part, only for overlays
     slurs = part.findall ('measure/note/notations/slur')    # find highest slur num in part
     slur_max = max ([int (slr.get ('number')) for slr in slurs] + [0])
     last_msre = part.getchildren ()[-1] # last measure in part
-    mergeMeasure (last_msre, msre, slur_max, ovrlaynum)     # voice offset = s.overlayVNum
+    mergeMeasure (last_msre, msre, slur_max, ovrlaynum, rOpt) # voice offset = s.overlayVNum
 
 def setFristVoiceNameFromGroup (vids, vdefs): # vids = [vid], vdef = {vid -> (name, subname, voicedef)}
     vids = [v for v in vids if v in vdefs]  # only consider defined voices
@@ -682,7 +683,6 @@ class MusicXml:
 
     def __init__ (s):
         s.pageFmtCmd = []   # set by command line option -p
-        s.gmwr = 0          # set by command line option -r
         s.reset ()
     def reset (s):
         s.divisions = 120   # xml duration of 1/4 note
@@ -1287,7 +1287,7 @@ class MusicXml:
         s.prevmsre = maat
         return maat, overlay
 
-    def mkPart (s, maten, id, lev, attrs, nstaves):
+    def mkPart (s, maten, id, lev, attrs, nstaves, rOpt):
         s.slurstack = []
         s.unitLcur = s.unitL    # set the default unit length at begin of each voice
         s.curVolta = ''
@@ -1306,7 +1306,7 @@ class MusicXml:
         for i, maat in enumerate (maten[1:]):
             s.overlayVnum = s.overlayVnum + 1 if overlay else 0
             msre, next_overlay = s.mkMeasure (i+2, maat, lev + 1)
-            if overlay: mergePartMeasure (part, msre, s.overlayVnum)
+            if overlay: mergePartMeasure (part, msre, s.overlayVnum, rOpt)
             else:       addElem (part, msre, lev + 1)
             overlay = next_overlay
         return part
@@ -1539,7 +1539,7 @@ class MusicXml:
             addElemT (credit, 'credit-words', ctext, lev + 2)
             addElem (score, credit, lev)
 
-    def parse (s, abc_string):
+    def parse (s, abc_string, rOpt):
         abctext = abc_string if type (abc_string) == types.UnicodeType else decodeInput (abc_string)
         abctext = abctext.replace ('[I:staff ','[I:staff')  # avoid false beam breaks
         s.reset ()
@@ -1582,7 +1582,7 @@ class MusicXml:
             try:    info (err.line.encode ('utf-8'), warn=0)    # err.line is a unicode string!!
             except: info (err.line.encode ('latin-1'), warn=0)
             info ((err.col-1) * '-' + '^', warn=0)
-            if   re.search (r'\[U:[XYZxyz]', xs):
+            if   re.search (r'\[U:', xs):
                 info ('Error: illegal user defined symbol: %s' % xs[1:], warn=0)
             elif re.search (r'\[[OAPZNGHRBDFSXTCIU]:', xs):
                 info ('Error: header-only field %s appears after K:' % xs[1:], warn=0)
@@ -1612,13 +1612,13 @@ class MusicXml:
             attrmap ['V'] = voicedef    # abc text of first voice definition (after V:vid) or empty
             pid = 'P%s' % vid           # let part id start with an alpha
             s.vid = vid                 # avoid parameter passing, needed in mkNote for instrument id
-            part = s.mkPart (vce, pid, lev + 1, attrmap, s.gNstaves.get (vid, 0))
+            part = s.mkPart (vce, pid, lev + 1, attrmap, s.gNstaves.get (vid, 0), rOpt)
             if 'Q' in attrmap: del attrmap ['Q']    # header tempo only in first part
             parts.append (part)
             vids.append (vid)
             partAttr [vid] = (pname, psubnm, s.midprg)
-        parts, vidsnew = mergeParts (parts, vids, s.staves) # merge parts into staves as indicated by %%score
-        parts, _ = mergeParts (parts, vidsnew, s.grands, 1) # merge grand staves
+        parts, vidsnew = mergeParts (parts, vids, s.staves, rOpt) # merge parts into staves as indicated by %%score
+        parts, _ = mergeParts (parts, vidsnew, s.grands, rOpt, 1) # merge grand staves
 
         s.mkIdentification (score, lev)
         s.mkDefaults (score, lev + 1)
@@ -1662,11 +1662,11 @@ def xml2mxl (pad, fnm, data):   # write xml data to compressed .mxl file
     f.close ()
     info ('%s written' % outfile, warn=0)
 
-def convert (pad, fnm, abc_string, mxl):
+def convert (pad, fnm, abc_string, mxl, rOpt):
     # these globals should be initialised (as in the __main__ secion) before calling convert
     global mxm                                              # optimisation 1: keep instance of MusicXml
     global abc_header, abc_voice, lyr_block, abc_scoredef   # optimisation 2: keep computed grammars
-    score = mxm.parse (abc_string)
+    score = mxm.parse (abc_string, rOpt)
     if pad:
         data = fixDoctype (score, 'utf-8')
         if not mxl or mxl in ['a', 'add']:
@@ -1711,7 +1711,6 @@ if __name__ == '__main__':
             mxm.pageFmtCmd = map (float, options.p.split (','))
             if len (mxm.pageFmtCmd) != 7: raise Exception ('-p needs 7 values')
         except Exception, err: parser.error (err)
-    mxm.gmwr = options.r    # ugly: needs to be globally accessable
 
     abc_header, abc_voice, lyr_block, abc_scoredef = abc_grammar ()  # compute grammar only once per file set
     fnmext_list = []
@@ -1742,7 +1741,7 @@ if __name__ == '__main__':
             tune = preamble + 'X:' + tune       # restore preamble before each tune
             fnmNum = '%s%02d' % (fnm, itune + 1) if numtunes > 1 else fnm
             try:                                # convert string abctext -> file pad/fnmNum.xml
-                convert (pad, fnmNum, tune, options.mxl)
+                convert (pad, fnmNum, tune, options.mxl, options.r)
             except ParseException, err: pass    # output already printed
             except Exception, err: info ('an exception occurred.\n%s' % err)
     info ('done in %.2f secs' % (time.time () - t_start))
