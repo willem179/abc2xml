@@ -41,7 +41,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     #-----------------------------------------------------------------
 
     number = Word (nums).setParseAction (lambda t: int (t[0]))
-    field_str = Regex (r'(?:\\.|[^]\\])*')  # match anything until end of field, skip escaped \]
+    field_str = Regex (r'[^]]*')  # match anything until end of field
     field_str.setParseAction (lambda t: t[0].strip ())  # and strip spacing
 
     userdef_symbol  = Word (srange ('[H-Wh-w~]'), exact=1)
@@ -64,7 +64,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     part = Forward ()
     part_seq = OneOrMore (part | Suppress ('|'))
     brace_gr = Suppress ('{') + part_seq + Suppress ('}')
-    bracket_gr = Suppress ('[') + part_seq + Suppress ('\]')    # closing brackets are escaped by splitHeaderVoices
+    bracket_gr = Suppress ('[') + part_seq + Suppress (']')
     part << MatchFirst (simple_part | grand_staff | brace_gr | bracket_gr | Suppress ('|'))
     abc_scoredef = Suppress (oneOf ('staves score')) + OneOrMore (part)
 
@@ -75,7 +75,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     skip_note   = oneOf ('* - ~')
     extend_note = Literal ('_')
     measure_end = Literal ('|')
-    syl_chars   = Regex (r'(\\]|[^\*\~\-_| \t\n\]])+') # chars not in '*~-_| \t\n]' or '\]'
+    syl_chars   = CharsNotIn ('*~-_| \t\n]')
     white       = Word (' \t')
     syllable    = Combine (Optional ('~') + syl_chars + ZeroOrMore (Literal ('~') + syl_chars)) + Optional ('-')
     lyr_elem    = (syllable | skip_note | extend_note | measure_end) + Optional (white).suppress ()
@@ -85,14 +85,14 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     skip_note.setParseAction (lambda t: pObj ('skip', t))
     extend_note.setParseAction (lambda t: pObj ('ext', t))
     measure_end.setParseAction (lambda t: pObj ('sbar', t))
-    lyr_wsp = lyr_line.leaveWhitespace ()   # parse actions must be set before calling leaveWhitespace
+    lyr_line_wsp = lyr_line.leaveWhitespace ()   # parse actions must be set before calling leaveWhitespace
 
     #---------------------------------------------------------------------------------
     # ABC voice (not white space sensitive, beams detected in note/rest parse actions)
     #---------------------------------------------------------------------------------
 
     inline_field =  Suppress ('[') + (inf_fld | U_field | V_field) + Suppress (']')
-    lyr_fld = Suppress ('[') + Suppress ('w') + Suppress (':') + lyr_wsp + Suppress (']')  # lyric line
+    lyr_fld = Suppress ('[') + Suppress ('w') + Suppress (':') + lyr_line_wsp + Suppress (']')  # lyric line
     lyr_blk = OneOrMore (lyr_fld)       # verses
     fld_or_lyr = inline_field | lyr_blk # inline field or block of lyric verses
 
@@ -423,7 +423,7 @@ def alignLyr (vce, lyrs):
             if elem.name == 'note' and not (hasattr (elem, 'chord') or hasattr (elem, 'grace')):
                 if i >= len (lyr): lr = empty_el
                 else: lr = lyr [i]
-                lr.t[0] = lr.t[0].replace ('\\]',']')
+                lr.t[0] = lr.t[0].replace ('%5d',']')
                 elem.objs.append (lr)
                 if lr.name != 'sbar': i += 1
             if elem.name == 'rbar' and i < len (lyr) and lyr[i].name == 'sbar': i += 1
@@ -461,7 +461,7 @@ def splitHeaderVoices (abctext):
         ro = r2.match (x2)
         if ro:                          # field -> inline_field, escape all ']'
             if x2[-1] == '\\': x2 = x2[:-1] # ignore continuation after field line
-            x2 = '[' + x2.replace (']',r'\]') + ']'
+            x2 = '[' + x2.replace (']',r'%5d') + ']'    # hope nobody uses %5d in a field
         if x2[:2] == '+:':              # new style continuation
             xs[-1] += x2[2:]
         elif xs and xs[-1][-1] ==  '\\':  # old style continuation
@@ -475,7 +475,7 @@ def splitHeaderVoices (abctext):
     if xs and xs[-1][-1] == '\\':       # nothing left to continue with, remove last continuation
         xs[-1] = xs[-1][:-1]
 
-    r1 = re.compile (r'\[[A-Z]:(\\.|[^]\\])*\]') # inline field with escaped ']'
+    r1 = re.compile (r'\[[A-Z]:[^]]*\]') # inline field
     r2 = re.compile (r'\[K:')           # start of K: field
     r3 = re.compile (r'\[V:|\[I:MIDI')  # start of V: field or midi field
     fields, voices, b = [], [], 0
@@ -1453,11 +1453,11 @@ class MusicXml:
                 if rn: psubnm = rn.group (1)
                 vdefs [vid] =  pname, psubnm, vcedef.t[2]
             xs = [pObj.t[1] for maat in vce for pObj in maat if pObj.name == 'inline']  # all inline statements in vce
-            s.staveDefs += [x for x in xs if x.startswith ('score') or x.startswith ('staves')] # filter %%score and %%staves
+            s.staveDefs += [x.replace ('%5d',']') for x in xs if x.startswith ('score') or x.startswith ('staves')] # filter %%score and %%staves
         return vdefs
 
     def doHeaderField (s, fld, attrmap):
-        type, value = fld.t[:2]
+        type, value = fld.t[0], fld.t[1].replace ('%5d',']')    # restore closing brackets (see splitHeaderVoices)
         if not value:    # skip empty field
             return
         if type == 'M':
