@@ -2,7 +2,7 @@
 # coding=latin-1
 '''
 Copyright (C) 2012: Willem G. Vree
-Contributions: Nils Liberg, Nicolas Froment, Norman Schmidt, Reinier Maliepaard, Martin Tarenskeen
+Contributions: Nils Liberg, Nicolas Froment, Norman Schmidt, Reinier Maliepaard, Martin Tarenskeen, Paul Villiger
 
 This program is free software; you can redistribute it and/or modify it under the terms of the
 GNU General Public License as published by the Free Software Foundation; either version 2 of
@@ -21,7 +21,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 59
+VERSION = 60
 
 def info (s, warn=1):
     x = (warn and '-- ' or '') + s
@@ -29,7 +29,12 @@ def info (s, warn=1):
     except: sys.stderr.write (repr (x) + '\n')
 
 def abc_grammar ():     # header, voice and lyrics grammar for ABC
-    b1 = Word (u"-,'<>\u2019#", exact=1)  # catch misplaced chars in chords
+    #-----------------------------------------------------------------
+    # expressions that catch and skip some syntax errors (see corresponding parse expressions)
+    #-----------------------------------------------------------------
+    b1 = Word (u"-,'<>\u2019#", exact=1)    # catch misplaced chars in chords
+    b2 = Regex ('[^H-Wh-w~=]*')             # same in user defined symbol definition
+    b3 = Regex ('[^=]*')                    # same, second part
 
     #-----------------------------------------------------------------
     # ABC header (fld_text elements are matched later with reg. epr's)
@@ -42,7 +47,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     userdef_symbol  = Word (srange ('[H-Wh-w~]'), exact=1)
     fieldId = oneOf ('K L M Q P I T C O A Z N G H R B D F S E r Y') # info fields
     X_field = Literal ('X') + Suppress (':') + field_str
-    U_field = Literal ('U') + Suppress (':') + userdef_symbol + Suppress ('=') + field_str
+    U_field = Literal ('U') + Suppress (':') + b2 + Optional (userdef_symbol, 'H') + b3 + Suppress ('=') + field_str
     V_field = Literal ('V') + Suppress (':') + Word (alphanums + '_') + field_str
     inf_fld = fieldId + Suppress (':') + field_str
     ifield = Suppress ('[') + (X_field | U_field | V_field | inf_fld) + Suppress (']')
@@ -68,6 +73,9 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     #---------------------------------------------------------------------------------
 
     inline_field =  Suppress ('[') + (inf_fld | U_field | V_field) + Suppress (']')
+    lyr_fld = Suppress ('[') + Literal ('w') + Suppress (':') + field_str + Suppress (']')  # lyric line
+    lyr_blk = OneOrMore (lyr_fld)       # verses
+    fld_or_lyr = inline_field | lyr_blk # inline field or block of lyric verses
 
     note_length = Optional (number, 1) + Group (ZeroOrMore ('/')) + Optional (number, 2)
     octaveHigh = OneOrMore ("'").setParseAction (lambda t: len(t))
@@ -137,9 +145,9 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     
     errors =  ~bar_right + Optional (Word (' \n')) + CharsNotIn (':&|', exact=1)
     linebreak = Literal ('$') | ~decorations + Literal ('!')    # no need for I:linebreak !!!
-    element = inline_field | broken | staff_decos | stem | chord_or_text | grace_notes | tuplet_start | linebreak | errors
-    measure      = Group (ZeroOrMore (inline_field) + Optional (bar_left) + ZeroOrMore (element) + bar_right + Optional (linebreak))
-    noBarMeasure = Group (ZeroOrMore (inline_field) + Optional (bar_left) + OneOrMore (element) + Optional (linebreak))
+    element = fld_or_lyr | broken | staff_decos | stem | chord_or_text | grace_notes | tuplet_start | linebreak | errors
+    measure      = Group (ZeroOrMore (inline_field) + Optional (bar_left) + ZeroOrMore (element) + bar_right + Optional (linebreak) + Optional (lyr_blk))
+    noBarMeasure = Group (ZeroOrMore (inline_field) + Optional (bar_left) + OneOrMore (element) + Optional (linebreak) + Optional (lyr_blk))
     abc_voice = ZeroOrMore (measure) + Optional (noBarMeasure | Group (bar_left)) + ZeroOrMore (inline_field).suppress () + StringEnd ()
 
     #----------------------------------------
@@ -176,7 +184,9 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     chord_bass.setParseAction (lambda t: pObj ('bass', t))
     text_expression.setParseAction (lambda t: pObj ('text', t))
     inline_field.setParseAction (lambda t: pObj ('inline', t))
-    grace_notes.setParseAction (doGrace) # (lambda t: pObj ('grace', t))
+    lyr_fld.setParseAction (lambda t: pObj ('lyr_fld', t))
+    lyr_blk.setParseAction (lambda t: pObj ('lyr_blk', t, 1)) # 1 = keep ordered list of lyric lines
+    grace_notes.setParseAction (doGrace)
     acciaccatura.setParseAction (lambda t: pObj ('accia', t))
     note.setParseAction (noteActn)
     chord_note.setParseAction (noteActn)
@@ -200,6 +210,8 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     extend_note.setParseAction (lambda t: pObj ('ext', t))
     measure_end.setParseAction (lambda t: pObj ('sbar', t))
     b1.setParseAction (errorWarn)
+    b2.setParseAction (errorWarn)
+    b3.setParseAction (errorWarn)
     errors.setParseAction (errorWarn)
     lyr_block   = OneOrMore (lyr_line).leaveWhitespace ()   # after leaveWhiteSpace no more parse actions can be set!!
 
@@ -258,7 +270,8 @@ def restActn (line, loc, t):    # detect beambreak between previous and current 
     detectBeamBreak (line, loc, t)  # adds beambreak to parse result t as side effect
     return pObj ('rest', t)
 
-def errorWarn (line, loc, t):      # warning for misplaced symbols and skip them
+def errorWarn (line, loc, t):   # warning for misplaced symbols and skip them
+    if not t[0]: return []      # only warn if catched string not empty
     info ('**misplaced symbol: %s' % t[0], warn=0)
     lineCopy = line [:]
     if loc > 40:
@@ -431,7 +444,7 @@ def fixSlurs (x):   # repair slurs when after broken sign or grace-close
 
 def splitHeaderVoices (abctext):
     r1 = re.compile (r'%.*$')           # comments
-    r2 = re.compile (r'^[A-Z]:.*$')     # information field
+    r2 = re.compile (r'^[A-Zw]:.*$')    # information field, including lyrics
     r3 = re.compile (r'^%%(?=[^%])')    # directive: ^%% folowed by not a %
     xs, nx = [], 0
     for x in abctext.splitlines ():
@@ -439,7 +452,8 @@ def splitHeaderVoices (abctext):
         if not x and nx == 1: break     # end of tune
         x = r3.sub ('I:', x)            # replace %% -> I:
         x2 = r1.sub ('', x)             # remove comment
-        while x2.endswith ('*'): x2 = x2[:-1]   # remove old syntax for right adjusting
+        while x2.endswith ('*') and not x2.startswith ('w:'):
+            x2 = x2[:-1]                # remove old syntax for right adjusting
         if not x2: continue             # empty line
         if x2[:2] == 'W:': continue     # skip W: lyrics
         if x2[:2] == 'w:' and xs[-1][-1] ==  '\\':
@@ -504,19 +518,9 @@ def splitHeaderVoices (abctext):
     voices = []
     ixs = sorted ([(i, id) for id, i in vorder.items ()])   # restore document order of voices
     for i, id in ixs:
-        voice = ''.join (vmap [id])                         # all abc of one voice
-        xs = re.split (r'((?:\nw:[^\n]*)+)', voice)         # split voice into voice-lyrics blocks
-        if len (xs) == 1:               # no lyrics
-            voice = fixSlurs (xs[0])    # put slurs right after the notes
-            vce_lyr = [[voice, '']]
-        else:
-            if xs[-1].strip () != '': xs.append ('w:')               # last block had no lyrics
-            vce_lyr = []                # [[voice, lyrics],[],...] list of voice-lyrics blocks
-            for k in range (0, len (xs) - 1, 2):
-                voice, lyrics = xs [k:k+2]
-                voice = fixSlurs (voice)    # put slurs right after the notes
-                vce_lyr.append ((voice, lyrics))
-        voices.append ((id, vce_lyr))
+        voice = ''.join (vmap [id])     # all abc of one voice
+        voice = fixSlurs (voice)        # put slurs right after the notes
+        voices.append ((id, voice))
     return header, voices
 
 def mergeMeasure (m1, m2, slur_offset, voice_offset, rOpt, is_grand=0):
@@ -1547,26 +1551,32 @@ class MusicXml:
         ps = []
         try:
             hs = abc_header.parseString (header) if header else ''
-            for id, vce_lyr in voices:  # vce_lyr = [voice-block] where voice-block = (measures, corresponding lyric lines)
-                vcelyr = []             # list of measures where measure = list of elements (see syntax)
+            for id, voice in voices:
                 prevLeftBar = None      # previous voice ended with a left-bar symbol (double repeat)
-                for voice, lyr in vce_lyr:
-                    vce = abc_voice.parseString (voice).asList ()
-                    if not vce:         # empty voice, insert an inline field that will be rejected
-                        vce = [[pObj ('inline', ['I', 'empty voice'])]]
-                    if prevLeftBar:
-                        vce[0].insert (0, prevLeftBar)  # insert at begin of first measure
-                        prevLeftBar = None
-                    if vce[-1] and vce[-1][-1].name == 'lbar':  # last measure ends with an lbar
-                        prevLeftBar = vce[-1][-1]
-                        if len (vce) > 1:   # vce should not become empty (-> exception when taking vcelyr [0][0])
-                            del vce[-1]     # lbar was the only element in measure vce[-1]
-                    lyr = lyr.strip ()  # strip leading \n (because we split on '\nw:...')
-                    if lyr:             # no lyrics for this measures-lyrics block
-                        lyr = lyr_block.parseString (lyr).asList ()
-                        xs = alignLyr (vce, lyr)    # put all syllables into corresponding notes
-                    else: xs = vce
-                    vcelyr += xs
+                vce = abc_voice.parseString (voice).asList ()
+                lyr_msres = []          # remember notes between lyric blocks
+                for m in vce:
+                    lyr_notes = []
+                    for e in m:
+                        if e.name == 'lyr_blk':
+                            lyr_msres.append (lyr_notes)
+                            lyr = '\n'.join ([':'.join (x.t).replace ('\]',']') for x in e.objs])
+                            lyr = lyr_block.parseString (lyr).asList ()
+                            xs = alignLyr (lyr_msres, lyr)    # put all syllables into corresponding notes
+                            lyr_notes, lyr_msres = [], []
+                        else:
+                            lyr_notes.append (e)
+                    if lyr_notes: lyr_msres.append (lyr_notes)
+                if not vce:         # empty voice, insert an inline field that will be rejected
+                    vce = [[pObj ('inline', ['I', 'empty voice'])]]
+                if prevLeftBar:
+                    vce[0].insert (0, prevLeftBar)  # insert at begin of first measure
+                    prevLeftBar = None
+                if vce[-1] and vce[-1][-1].name == 'lbar':  # last measure ends with an lbar
+                    prevLeftBar = vce[-1][-1]
+                    if len (vce) > 1:   # vce should not become empty (-> exception when taking vcelyr [0][0])
+                        del vce[-1]     # lbar was the only element in measure vce[-1]
+                vcelyr = vce
                 elem1 = vcelyr [0][0]   # the first element of the first measure
                 if  elem1.name == 'inline'and elem1.t[0] == 'V':    # is a voice definition
                     voicedef = elem1 
@@ -1670,7 +1680,8 @@ def convert (pad, fnm, abc_string, mxl, rOpt):
     if pad:
         data = fixDoctype (score, 'utf-8')
         if not mxl or mxl in ['a', 'add']:
-            outfnm = os.path.join (pad, fnm + '.xml')
+            head, tail = os.path.split (fnm)                # base name of input path (tail) is
+            outfnm = os.path.join (pad, tail + '.xml')      # joined with path from -o option
             outfile = file (outfnm, 'wb')
             outfile.write (data)
             outfile.close ()
