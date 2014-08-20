@@ -161,8 +161,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     white       = Word (' \t')
     syllable    = Combine (Optional ('~') + syl_chars + ZeroOrMore (Literal ('~') + syl_chars)) + Optional ('-')
     lyr_elem    = (syllable | skip_note | extend_note | measure_end) + Optional (white).suppress ()
-    lyr_head    = (Literal ('w:') + Optional (white)).suppress ()
-    lyr_line    = Group (lyr_head + ZeroOrMore (lyr_elem) + LineEnd ().suppress ())
+    lyr_line    = ZeroOrMore (lyr_elem) + LineEnd ().suppress ()
 
     #----------------------------------------------------------------
     # Parse actions to convert all relevant results into an abstract
@@ -213,9 +212,9 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     b2.setParseAction (errorWarn)
     b3.setParseAction (errorWarn)
     errors.setParseAction (errorWarn)
-    lyr_block   = OneOrMore (lyr_line).leaveWhitespace ()   # after leaveWhiteSpace no more parse actions can be set!!
+    lyr_wsp = lyr_line.leaveWhitespace () # after leaveWhiteSpace no more parse actions can be set!!
 
-    return abc_header, abc_voice, lyr_block, abc_scoredef
+    return abc_header, abc_voice, lyr_wsp, abc_scoredef
 
 class pObj (object):    # every relevant parse result is converted into a pObj
     def __init__ (s, name, t, seq=0):   # t = list of nested parse results
@@ -1553,17 +1552,17 @@ class MusicXml:
             for id, voice in voices:
                 prevLeftBar = None      # previous voice ended with a left-bar symbol (double repeat)
                 vce = abc_voice.parseString (voice).asList ()
-                lyr_notes = []      # remember notes between lyric blocks
-                for m in vce:
-                    for e in m:
-                        if e.name == 'lyr_blk':
-                            lyr = '\n'.join ([':'.join (x.t).replace ('\]',']') for x in e.objs])
-                            lyr = lyr_block.parseString (lyr).asList ()
-                            xs = alignLyr (lyr_notes, lyr)    # put all syllables into corresponding notes
+                lyr_notes = []          # remember notes between lyric blocks
+                for m in vce:           # all measures
+                    for e in m:         # all abc-elements
+                        if e.name == 'lyr_blk':         # -> e.objs is list of lyric lines
+                            xs = [x.t[1].replace ('\]',']') for x in e.objs]    # ']' is escaped in info fields
+                            lyr = [lyr_wsp.parseString (x).asList () for x in xs]
+                            alignLyr (lyr_notes, lyr)   # put all syllables into corresponding notes
                             lyr_notes = []
                         else:
                             lyr_notes.append (e)
-                if not vce:         # empty voice, insert an inline field that will be rejected
+                if not vce:             # empty voice, insert an inline field that will be rejected
                     vce = [[pObj ('inline', ['I', 'empty voice'])]]
                 if prevLeftBar:
                     vce[0].insert (0, prevLeftBar)  # insert at begin of first measure
@@ -1671,7 +1670,7 @@ def xml2mxl (pad, fnm, data):   # write xml data to compressed .mxl file
 def convert (pad, fnm, abc_string, mxl, rOpt):
     # these globals should be initialised (as in the __main__ secion) before calling convert
     global mxm                                              # optimisation 1: keep instance of MusicXml
-    global abc_header, abc_voice, lyr_block, abc_scoredef   # optimisation 2: keep computed grammars
+    global abc_header, abc_voice, lyr_wsp, abc_scoredef     # optimisation 2: keep computed grammars
     score = mxm.parse (abc_string, rOpt)
     if pad:
         data = fixDoctype (score, 'utf-8')
@@ -1696,7 +1695,7 @@ if __name__ == '__main__':
     from glob import glob
     import time
     global mxm      # keep instance of MusicXml
-    global abc_header, abc_voice, lyr_block, abc_scoredef # keep computed grammars
+    global abc_header, abc_voice, lyr_wsp, abc_scoredef # keep computed grammars
     mxm = MusicXml ()
 
     parser = OptionParser (usage='%prog [-h] [-r] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] <file1> [<file2> ...]', version='version %d' % VERSION)
@@ -1719,7 +1718,7 @@ if __name__ == '__main__':
             if len (mxm.pageFmtCmd) != 7: raise Exception ('-p needs 7 values')
         except Exception, err: parser.error (err)
 
-    abc_header, abc_voice, lyr_block, abc_scoredef = abc_grammar ()  # compute grammar only once per file set
+    abc_header, abc_voice, lyr_wsp, abc_scoredef = abc_grammar ()  # compute grammar only once per file set
     fnmext_list = []
     for i in args: fnmext_list += glob (i)
     if not fnmext_list: parser.error ('none of the input files exist')
