@@ -37,7 +37,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     b3 = Regex ('[^=]*')                    # same, second part
 
     #-----------------------------------------------------------------
-    # ABC header (fld_text elements are matched later with reg. epr's)
+    # ABC header (field_str elements are matched later with reg. epr's)
     #-----------------------------------------------------------------
 
     number = Word (nums).setParseAction (lambda t: int (t[0]))
@@ -419,14 +419,13 @@ def alignLyr (vce, lyrs):
     empty_el = pObj ('leeg', '*')
     for k, lyr in enumerate (lyrs): # lyr = one full line of lyrics
         i = 0               # syl counter
-        for msre in vce:    # reiterate the voice block for each lyrics line
-            for elem in msre:
-                if elem.name == 'note' and not (hasattr (elem, 'chord') or hasattr (elem, 'grace')):
-                    if i >= len (lyr): lr = empty_el
-                    else: lr = lyr [i]
-                    elem.objs.append (lr)
-                    if lr.name != 'sbar': i += 1
-            if i < len (lyr) and lyr[i].name == 'sbar': i += 1
+        for elem in vce:    # reiterate the voice block for each lyrics line
+            if elem.name == 'note' and not (hasattr (elem, 'chord') or hasattr (elem, 'grace')):
+                if i >= len (lyr): lr = empty_el
+                else: lr = lyr [i]
+                elem.objs.append (lr)
+                if lr.name != 'sbar': i += 1
+            if elem.name == 'rbar' and i < len (lyr) and lyr[i].name == 'sbar': i += 1
     return vce
 
 slur_move = re.compile (r'(?<![!+])([}><][<>]?)(\)+)')  # (?<!...) means: not preceeded by ...
@@ -1554,19 +1553,16 @@ class MusicXml:
             for id, voice in voices:
                 prevLeftBar = None      # previous voice ended with a left-bar symbol (double repeat)
                 vce = abc_voice.parseString (voice).asList ()
-                lyr_msres = []          # remember notes between lyric blocks
+                lyr_notes = []      # remember notes between lyric blocks
                 for m in vce:
-                    lyr_notes = []
                     for e in m:
                         if e.name == 'lyr_blk':
-                            lyr_msres.append (lyr_notes)
                             lyr = '\n'.join ([':'.join (x.t).replace ('\]',']') for x in e.objs])
                             lyr = lyr_block.parseString (lyr).asList ()
-                            xs = alignLyr (lyr_msres, lyr)    # put all syllables into corresponding notes
-                            lyr_notes, lyr_msres = [], []
+                            xs = alignLyr (lyr_notes, lyr)    # put all syllables into corresponding notes
+                            lyr_notes = []
                         else:
                             lyr_notes.append (e)
-                    if lyr_notes: lyr_msres.append (lyr_notes)
                 if not vce:         # empty voice, insert an inline field that will be rejected
                     vce = [[pObj ('inline', ['I', 'empty voice'])]]
                 if prevLeftBar:
