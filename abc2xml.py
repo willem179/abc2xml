@@ -68,12 +68,30 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     part << MatchFirst (simple_part | grand_staff | brace_gr | bracket_gr | Suppress ('|'))
     abc_scoredef = Suppress (oneOf ('staves score')) + OneOrMore (part)
 
+    #----------------------------------------
+    # ABC lyric lines (white space sensitive)
+    #----------------------------------------
+
+    skip_note   = oneOf ('* - ~')
+    extend_note = Literal ('_')
+    measure_end = Literal ('|')
+    syl_chars   = Regex (r'(\\]|[^\*\~\-_| \t\n\]])+') # chars not in '*~-_| \t\n]' or '\]'
+    white       = Word (' \t')
+    syllable    = Combine (Optional ('~') + syl_chars + ZeroOrMore (Literal ('~') + syl_chars)) + Optional ('-')
+    lyr_elem    = (syllable | skip_note | extend_note | measure_end) + Optional (white).suppress ()
+    lyr_line    = Optional (white).suppress () + ZeroOrMore (lyr_elem)
+    
+    syllable.setParseAction (lambda t: pObj ('syl', t))
+    skip_note.setParseAction (lambda t: pObj ('skip', t))
+    extend_note.setParseAction (lambda t: pObj ('ext', t))
+    measure_end.setParseAction (lambda t: pObj ('sbar', t))
+    lyr_wsp = lyr_line.leaveWhitespace ()   # parse actions must be set before calling leaveWhitespace
+
     #---------------------------------------------------------------------------------
     # ABC voice (not white space sensitive, beams detected in note/rest parse actions)
     #---------------------------------------------------------------------------------
 
     inline_field =  Suppress ('[') + (inf_fld | U_field | V_field) + Suppress (']')
-    lyr_wsp = Forward ()
     lyr_fld = Suppress ('[') + Suppress ('w') + Suppress (':') + lyr_wsp + Suppress (']')  # lyric line
     lyr_blk = OneOrMore (lyr_fld)       # verses
     fld_or_lyr = inline_field | lyr_blk # inline field or block of lyric verses
@@ -151,19 +169,6 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     noBarMeasure = Group (ZeroOrMore (inline_field) + Optional (bar_left) + OneOrMore (element) + Optional (linebreak) + Optional (lyr_blk))
     abc_voice = ZeroOrMore (measure) + Optional (noBarMeasure | Group (bar_left)) + ZeroOrMore (inline_field).suppress () + StringEnd ()
 
-    #----------------------------------------
-    # ABC lyric lines (white space sensitive)
-    #----------------------------------------
-
-    skip_note   = oneOf ('* - ~')
-    extend_note = Literal ('_')
-    measure_end = Literal ('|')
-    syl_chars   = Regex (r'(\\]|[^\*\~\-_| \t\n\]])+') # chars not in '*~-_| \t\n]' or '\]'
-    white       = Word (' \t')
-    syllable    = Combine (Optional ('~') + syl_chars + ZeroOrMore (Literal ('~') + syl_chars)) + Optional ('-')
-    lyr_elem    = (syllable | skip_note | extend_note | measure_end) + Optional (white).suppress ()
-    lyr_line    = Optional (white).suppress () + ZeroOrMore (lyr_elem)
-
     #----------------------------------------------------------------
     # Parse actions to convert all relevant results into an abstract
     # syntax tree where all tree nodes are instances of pObj
@@ -205,15 +210,10 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     linebreak.setParseAction (lambda t: pObj ('linebrk', t))
     measure.setParseAction (doMaat)
     noBarMeasure.setParseAction (doMaat)
-    syllable.setParseAction (lambda t: pObj ('syl', t))
-    skip_note.setParseAction (lambda t: pObj ('skip', t))
-    extend_note.setParseAction (lambda t: pObj ('ext', t))
-    measure_end.setParseAction (lambda t: pObj ('sbar', t))
     b1.setParseAction (errorWarn)
     b2.setParseAction (errorWarn)
     b3.setParseAction (errorWarn)
     errors.setParseAction (errorWarn)
-    lyr_wsp << lyr_line.leaveWhitespace () # after leaveWhiteSpace no more parse actions can be set!!
 
     return abc_header, abc_voice, abc_scoredef
 
