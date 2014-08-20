@@ -73,7 +73,8 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     #---------------------------------------------------------------------------------
 
     inline_field =  Suppress ('[') + (inf_fld | U_field | V_field) + Suppress (']')
-    lyr_fld = Suppress ('[') + Literal ('w') + Suppress (':') + field_str + Suppress (']')  # lyric line
+    lyr_wsp = Forward ()
+    lyr_fld = Suppress ('[') + Suppress ('w') + Suppress (':') + lyr_wsp + Suppress (']')  # lyric line
     lyr_blk = OneOrMore (lyr_fld)       # verses
     fld_or_lyr = inline_field | lyr_blk # inline field or block of lyric verses
 
@@ -157,11 +158,11 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     skip_note   = oneOf ('* - ~')
     extend_note = Literal ('_')
     measure_end = Literal ('|')
-    syl_chars   = CharsNotIn ('*~-_| \t\n')
+    syl_chars   = Regex (r'(\\]|[^\*\~\-_| \t\n\]])+') # chars not in '*~-_| \t\n]' or '\]'
     white       = Word (' \t')
     syllable    = Combine (Optional ('~') + syl_chars + ZeroOrMore (Literal ('~') + syl_chars)) + Optional ('-')
     lyr_elem    = (syllable | skip_note | extend_note | measure_end) + Optional (white).suppress ()
-    lyr_line    = ZeroOrMore (lyr_elem) + LineEnd ().suppress ()
+    lyr_line    = Optional (white).suppress () + ZeroOrMore (lyr_elem)
 
     #----------------------------------------------------------------
     # Parse actions to convert all relevant results into an abstract
@@ -183,7 +184,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     chord_bass.setParseAction (lambda t: pObj ('bass', t))
     text_expression.setParseAction (lambda t: pObj ('text', t))
     inline_field.setParseAction (lambda t: pObj ('inline', t))
-    lyr_fld.setParseAction (lambda t: pObj ('lyr_fld', t))
+    lyr_fld.setParseAction (lambda t: pObj ('lyr_fld', t, 1))
     lyr_blk.setParseAction (lambda t: pObj ('lyr_blk', t, 1)) # 1 = keep ordered list of lyric lines
     grace_notes.setParseAction (doGrace)
     acciaccatura.setParseAction (lambda t: pObj ('accia', t))
@@ -212,9 +213,9 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     b2.setParseAction (errorWarn)
     b3.setParseAction (errorWarn)
     errors.setParseAction (errorWarn)
-    lyr_wsp = lyr_line.leaveWhitespace () # after leaveWhiteSpace no more parse actions can be set!!
+    lyr_wsp << lyr_line.leaveWhitespace () # after leaveWhiteSpace no more parse actions can be set!!
 
-    return abc_header, abc_voice, lyr_wsp, abc_scoredef
+    return abc_header, abc_voice, abc_scoredef
 
 class pObj (object):    # every relevant parse result is converted into a pObj
     def __init__ (s, name, t, seq=0):   # t = list of nested parse results
@@ -422,6 +423,7 @@ def alignLyr (vce, lyrs):
             if elem.name == 'note' and not (hasattr (elem, 'chord') or hasattr (elem, 'grace')):
                 if i >= len (lyr): lr = empty_el
                 else: lr = lyr [i]
+                lr.t[0] = lr.t[0].replace ('\\]',']')
                 elem.objs.append (lr)
                 if lr.name != 'sbar': i += 1
             if elem.name == 'rbar' and i < len (lyr) and lyr[i].name == 'sbar': i += 1
@@ -1556,8 +1558,7 @@ class MusicXml:
                 for m in vce:           # all measures
                     for e in m:         # all abc-elements
                         if e.name == 'lyr_blk':         # -> e.objs is list of lyric lines
-                            xs = [x.t[1].replace ('\]',']') for x in e.objs]    # ']' is escaped in info fields
-                            lyr = [lyr_wsp.parseString (x).asList () for x in xs]
+                            lyr = [line.objs for line in e.objs]    # line.objs is listof syllables
                             alignLyr (lyr_notes, lyr)   # put all syllables into corresponding notes
                             lyr_notes = []
                         else:
@@ -1669,14 +1670,14 @@ def xml2mxl (pad, fnm, data):   # write xml data to compressed .mxl file
 
 def convert (pad, fnm, abc_string, mxl, rOpt):
     # these globals should be initialised (as in the __main__ secion) before calling convert
-    global mxm                                              # optimisation 1: keep instance of MusicXml
-    global abc_header, abc_voice, lyr_wsp, abc_scoredef     # optimisation 2: keep computed grammars
+    global mxm                                          # optimisation 1: keep instance of MusicXml
+    global abc_header, abc_voice, abc_scoredef          # optimisation 2: keep computed grammars
     score = mxm.parse (abc_string, rOpt)
     if pad:
         data = fixDoctype (score, 'utf-8')
         if not mxl or mxl in ['a', 'add']:
-            head, tail = os.path.split (fnm)                # base name of input path (tail) is
-            outfnm = os.path.join (pad, tail + '.xml')      # joined with path from -o option
+            head, tail = os.path.split (fnm)            # base name of input path (tail) is
+            outfnm = os.path.join (pad, tail + '.xml')  # joined with path from -o option
             outfile = file (outfnm, 'wb')
             outfile.write (data)
             outfile.close ()
@@ -1694,8 +1695,8 @@ if __name__ == '__main__':
     from optparse import OptionParser
     from glob import glob
     import time
-    global mxm      # keep instance of MusicXml
-    global abc_header, abc_voice, lyr_wsp, abc_scoredef # keep computed grammars
+    global mxm  # keep instance of MusicXml
+    global abc_header, abc_voice, abc_scoredef  # keep computed grammars
     mxm = MusicXml ()
 
     parser = OptionParser (usage='%prog [-h] [-r] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] <file1> [<file2> ...]', version='version %d' % VERSION)
@@ -1718,7 +1719,7 @@ if __name__ == '__main__':
             if len (mxm.pageFmtCmd) != 7: raise Exception ('-p needs 7 values')
         except Exception, err: parser.error (err)
 
-    abc_header, abc_voice, lyr_wsp, abc_scoredef = abc_grammar ()  # compute grammar only once per file set
+    abc_header, abc_voice, abc_scoredef = abc_grammar ()    # compute grammar only once per file set
     fnmext_list = []
     for i in args: fnmext_list += glob (i)
     if not fnmext_list: parser.error ('none of the input files exist')
