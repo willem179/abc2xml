@@ -2,7 +2,8 @@
 # coding=latin-1
 '''
 Copyright (C) 2012: Willem G. Vree
-Contributions: Nils Liberg, Nicolas Froment, Norman Schmidt, Reinier Maliepaard, Martin Tarenskeen, Paul Villiger
+Contributions: Nils Liberg, Nicolas Froment, Norman Schmidt, Reinier Maliepaard, Martin Tarenskeen,
+               Paul Villiger, Alexander Scheutzow
 
 This program is free software; you can redistribute it and/or modify it under the terms of the
 GNU General Public License as published by the Free Software Foundation; either version 2 of
@@ -21,7 +22,18 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 60
+VERSION = 61
+
+python3 = sys.version_info.major > 2
+lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
+if python3:
+    list_type = list
+    str_type = str
+    uni_type = str
+else:
+    list_type = types.ListType
+    str_type = types.StringTypes
+    uni_type = types.UnicodeType
 
 def info (s, warn=1):
     x = (warn and '-- ' or '') + s
@@ -241,14 +253,12 @@ class pObj (object):    # every relevant parse result is converted into a pObj
             else:
                 x = getattr (s, nm)
                 if not x: continue          # s.t may be empty (list of non-pObj's)
-                if type (x) == types.ListType:  r.extend (x)
+                if type (x) == list_type:  r.extend (x)
                 else:                           r.append (x)
         xs = []
         for x in r:     # recursively call __repr__ and convert all strings to latin-1
-            if isinstance (x, types.StringTypes):
-                try:    xs.append (x.encode ('latin-1'))
-                except: xs.append (repr (x))    # string -> no recursion
-            else:       xs.append (repr (x))    # pObj -> recursive call
+            if isinstance (x, str_type): xs.append (x)          # string -> no recursion
+            else:                        xs.append (repr (x))   # pObj -> recursive call
         return '(' + s.name + ' ' +','.join (xs) + ')'
 
 global prevloc                  # global to remember previous match position of a note/rest
@@ -288,7 +298,7 @@ def errorWarn (line, loc, t):   # warning for misplaced symbols and skip them
 def simplify (a, b):    # divide a and b by their greatest common divisor
     x, y = a, b
     while b: a, b = b, a % b
-    return x / a, y / a
+    return x // a, y // a
 
 def doBroken (prev, brk, x):
     if not prev: info ('error in broken rhythm: %s' % x); return    # no changes
@@ -331,14 +341,14 @@ def convertChord (t):   # convert chord to sequence of notes in musicXml-style
     for i, x in enumerate (t):
         if x.name == 'chord':
             if hasattr (x, 'rest') and not hasattr (x, 'note'): # chords containing only rests
-                if type (x.rest) == types.ListType: x.rest = x.rest[0]  # more rests == one rest
+                if type (x.rest) == list_type: x.rest = x.rest[0] # more rests == one rest
                 ins.insert (0, (i, [x.rest]))   # just output a single rest, no chord
                 continue
             num1, den1 = x.dur.t                # chord duration
             tie = getattr (x, 'tie', None)      # chord tie
             slurs = getattr (x, 'slurs', [])    # slur endings
             deco = getattr (x, 'deco', [])      # chord decorations
-            if type (x.note) != types.ListType: x.note = [x.note]   # when chord has only one note ...
+            if type (x.note) != list_type: x.note = [x.note]    # when chord has only one note ...
             for j, nt in enumerate (x.note):    # all notes of the chord
                 num2, den2 = nt.dur.t           # note duration * chord duration
                 nt.dur.t = simplify (num1 * num2, den1 * den2)
@@ -376,7 +386,7 @@ def compChordTab ():    # avoid some typing work: returns mapping constant {ABC 
     sixth   = zip ('6 ma6 M6 mi6 m6'.split (), [maj+ch6, maj+ch6, maj+ch6, min+ch6, min+ch6])
     ninth   = zip ('9 ma9 M9 maj9 Maj9 mi9 m9'.split (), [dom+ch9, maj+ch9, maj+ch9, maj+ch9, maj+ch9, min+ch9, min+ch9])
     elevn   = zip ('11 ma11 M11 maj11 Maj11 mi11 m11'.split (), [dom+ch11, maj+ch11, maj+ch11, maj+ch11, maj+ch11, min+ch11, min+ch11])
-    return dict (triad + seventh + sixth + ninth + elevn)
+    return dict (list (triad) + list (seventh) + list (sixth) + list (ninth) + list (elevn))
 
 def addElem (parent, child, level):
     indent = 2
@@ -504,7 +514,7 @@ def splitHeaderVoices (abctext):
     vmap = {}                           # {voice id -> [voice abc string]}
     vorder = {}                         # mark document order of voices
     xs = re.split (r'(\[V:[^]]*\])', abctext)   # split on every V-field (V-fields included in split result list)
-    if len (xs) == 1: raise (Exception ('bugs ...'))
+    if len (xs) == 1: raise ValueError ('bugs ...')
     else:
         header += xs[0]     # xs[0] = text between K: and first V:, normally empty, but we put it in the header
         i = 1
@@ -758,12 +768,12 @@ class MusicXml:
             info ('duration too small: rounded to %d/%d' % (num, den))
         if n.name == 'rest' and ('Z' in n.t or 'X' in n.t):
               num, den = s.mdur         # duration of one measure
-        dvs = (4 * s.divisions * num) / den     # divisions is xml-duration of 1/4
+        dvs = (4 * s.divisions * num) // den    # divisions is xml-duration of 1/4
         rdvs = dvs                      # real duration (will be 0 for chord/grace)
         num, den = simplify (num, den * 4)      # scale by 1/4 for s.typeMap
         ndot = 0
-        if num == 3: ndot = 1; den = den / 2    # look for dotted notes
-        if num == 7: ndot = 2; den = den / 4
+        if num == 3: ndot = 1; den = den // 2   # look for dotted notes
+        if num == 7: ndot = 2; den = den // 4
         nt = E.Element ('note')
         if getattr (n, 'grace', ''):    # a grace note (and possibly a chord note)
             grace = E.Element ('grace')
@@ -796,7 +806,7 @@ class MusicXml:
             pitch, alter = s.mkPitch (acc, step, oct, lev + 1)
             addElem (nt, pitch, lev + 1)
         if s.ntup >= 0:                 # modify duration for tuplet notes
-            dvs = dvs * s.tmden / s.tmnum
+            dvs = dvs * s.tmden // s.tmnum
         if dvs: addElemT (nt, 'duration', str (dvs), lev + 1)   # skip when dvs == 0, requirement of musicXML
         inst = E.Element ('instrument', id='I-'+s.vid)          # instrument id for midi
         if s.midprg != ['', '']: addElem (nt, inst, lev + 1)    # only add when %%midi was present
@@ -827,9 +837,9 @@ class MusicXml:
     def cmpNormType (s, rdvs, lev): # compute the normal-type of a tuplet (only needed for Finale)
         if rdvs:    # the last real tuplet note (chord notes can still follow afterwards with rdvs == 0)
             durs = [dur for dur, tmod in s.tupnts if dur > 0]
-            ndur = sum (durs) / s.tmnum # duration of the normal type
+            ndur = sum (durs) // s.tmnum    # duration of the normal type
             s.irrtup = any ((dur != ndur) for dur in durs)  # irregular tuplet
-            tix = 16 * s.divisions / ndur       # index in typeMap of normal-type duration
+            tix = 16 * s.divisions // ndur  # index in typeMap of normal-type duration
             if tix in s.typeMap:
                 s.ntype = str (s.typeMap [tix]) # the normal-type
             else: s.irrtup = 0          # give up, no normal type possible
@@ -844,7 +854,7 @@ class MusicXml:
         if pts:                                     # make list of pitches in chord: [(pitch, octave), ..]
             if type (pts.pitch) == pObj: pts = [pts.pitch]      # chord with one note
             else: pts = [tuple (p.t[-2:]) for p in pts.pitch]   # normal chord
-        for pt, (tie_alter, nts, vnum) in s.ties.items ():      # scan all open ties and delete illegal ones
+        for pt, (tie_alter, nts, vnum) in list (s.ties.items ()):   # scan all open ties and delete illegal ones
             if vnum != s.overlayVnum: continue      # tie belongs to different overlay
             if pts and pt in pts: continue          # pitch tuple of tie exists in chord
             if getattr (n, 'chord', 0): continue    # skip chord notes
@@ -1091,7 +1101,7 @@ class MusicXml:
                     k = E.Element ('key')
                     koctave = []
                     lowerCaseSteps = [step.upper () for step, alter in alts if step.islower ()]
-                    for step, alter in s.keyAlts.items ():
+                    for step, alter in list (s.keyAlts.items ()):
                         if alter == '0':                    # skip neutrals
                             del s.keyAlts [step.upper ()]   # otherwise you get neutral signs on normal notes
                             continue
@@ -1110,7 +1120,7 @@ class MusicXml:
                     atts.append ((2, k))
                 doClef ()
             elif ftype == 'L':
-                s.unitLcur = map (int, field.split ('/'))
+                s.unitLcur = lmap (int, field.split ('/'))
                 if len (s.unitLcur) == 1 or s.unitLcur[1] not in s.typeMap:
                     info ('L:%s is not allowed, 1/8 assumed' % field)
                     s.unitLcur = 1,8
@@ -1141,7 +1151,7 @@ class MusicXml:
         if atts:
             att = E.Element ('attributes')      # insert sub elements in the order required by musicXML
             addElem (maat, att, lev)
-            for _, att_elem in sorted (atts):   # ordering !
+            for _, att_elem in sorted (atts, key=lambda x: x[0]):   # ordering !
                 addElem (att, att_elem, lev + 1)
 
     def doTempo (s, maat, field, lev):
@@ -1204,7 +1214,7 @@ class MusicXml:
         addElemT (chord, 'kind', kind, lev + 1)
         degs = getattr (sym, 'degree', '')
         if degs:
-            if type (degs) != types.ListType: degs = [degs]
+            if type (degs) != list_type: degs = [degs]
             for deg in degs:
                 deg = deg.t[0]
                 if deg[0] == '#':   alter = '1';  deg = deg[1:]
@@ -1423,9 +1433,9 @@ class MusicXml:
         for x in s.staveDefs [1:]: info ('%%%%%s dropped, multiple stave mappings not supported' % x)
         x = s.staveDefs [0]                                 # only the first %%score is honoured
         score = abc_scoredef.parseString (x) [0]
-        f = lambda x: type (x) == types.UnicodeType and [x] or x
-        s.staves = map (f, mkStaves (score, vdefs))
-        s.grands = map (f, mkGrand (score, vdefs))
+        f = lambda x: type (x) == uni_type and [x] or x
+        s.staves = lmap (f, mkStaves (score, vdefs))
+        s.grands = lmap (f, mkGrand (score, vdefs))
         s.groups = mkGroups (score)
         vce_groups = [vids for vids in s.staves if len (vids) > 1]  # all voice groups
         d = {}                                              # for each voice group: map first voice id -> all merged voice ids
@@ -1463,7 +1473,7 @@ class MusicXml:
         if type == 'M':
             attrmap [type] = value
         elif type == 'L':
-            try: s.unitL = map (int, fld.t[1].split ('/'))
+            try: s.unitL = lmap (int, fld.t[1].split ('/'))
             except:
                 info ('illegal unit length:%s, 1/8 assumed' % fld.t[1])
                 s.unitL = 1,8
@@ -1544,8 +1554,7 @@ class MusicXml:
             addElem (score, credit, lev)
 
     def parse (s, abc_string, rOpt):
-        abctext = abc_string if type (abc_string) == types.UnicodeType else decodeInput (abc_string)
-        abctext = abctext.replace ('[I:staff ','[I:staff')  # avoid false beam breaks
+        abctext = abc_string.replace ('[I:staff ','[I:staff')  # avoid false beam breaks
         s.reset ()
         header, voices = splitHeaderVoices (abctext)
         ps = []
@@ -1580,13 +1589,12 @@ class MusicXml:
                 else:
                     voicedef = ''
                 ps.append ((id, voicedef, vcelyr))
-        except ParseException, err:
+        except ParseException as err:
             if err.loc > 40:    # limit length of error message, compatible with markInputline
                 err.pstr = err.pstr [err.loc - 40: err.loc + 40]
                 err.loc = 40
             xs = err.line[err.col-1:]
-            try:    info (err.line.encode ('utf-8'), warn=0)    # err.line is a unicode string!!
-            except: info (err.line.encode ('latin-1'), warn=0)
+            info (err.line, warn=0)
             info ((err.col-1) * '-' + '^', warn=0)
             if   re.search (r'\[U:', xs):
                 info ('Error: illegal user defined symbol: %s' % xs[1:], warn=0)
@@ -1594,7 +1602,7 @@ class MusicXml:
                 info ('Error: header-only field %s appears after K:' % xs[1:], warn=0)
             else:
                 info ('Syntax error at column %d' % err.col, warn=0)
-            raise err
+            raise
 
         s.unitL = (1, 8)
         s.title = ''
@@ -1643,15 +1651,16 @@ def decodeInput (data_string):
     try:        enc = 'utf-8';   unicode_string = data_string.decode (enc)
     except:
         try:    enc = 'latin-1'; unicode_string = data_string.decode (enc)
-        except: raise Exception ('data not encoded in utf-8 nor in latin-1')
+        except: raise ValueError ('data not encoded in utf-8 nor in latin-1')
     info ('decoded from %s' % enc)
     return unicode_string
 
 xmlVersion = "<?xml version='1.0' encoding='utf-8'?>"    
-def fixDoctype (elem, enc):
-    xs = E.tostring (elem, encoding=enc)
+def fixDoctype (elem):
+    if python3: xs = E.tostring (elem, encoding='unicode')  # writing to file will auto-encode to utf-8
+    else:       xs = E.tostring (elem, encoding='utf-8')    # keep the string utf-8 encoded for writing to file
     ys = xs.split ('\n')
-    if enc == 'utf-8': ys.insert (0, xmlVersion)  # crooked logic of ElementTree lib
+    ys.insert (0, xmlVersion)  # crooked logic of ElementTree lib
     ys.insert (1, '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">')
     return '\n'.join (ys)
 
@@ -1673,19 +1682,19 @@ def convert (pad, fnm, abc_string, mxl, rOpt):
     global mxm                                          # optimisation 1: keep instance of MusicXml
     global abc_header, abc_voice, abc_scoredef          # optimisation 2: keep computed grammars
     score = mxm.parse (abc_string, rOpt)
+    xmldoc = fixDoctype (score)
     if pad:
-        data = fixDoctype (score, 'utf-8')
         if not mxl or mxl in ['a', 'add']:
             head, tail = os.path.split (fnm)            # base name of input path (tail) is
             outfnm = os.path.join (pad, tail + '.xml')  # joined with path from -o option
-            outfile = file (outfnm, 'wb')
-            outfile.write (data)
+            outfile = open (outfnm, 'w')
+            outfile.write (xmldoc)
             outfile.close ()
             info ('%s written' % outfnm, warn=0)
         if mxl: xml2mxl (pad, fnm, data)     # also write a compressed version
     else:
         outfile = sys.stdout
-        outfile.write (fixDoctype (score, 'utf-8'))
+        outfile.write (xmldoc)
         outfile.write ('\n')
     
 #----------------
@@ -1716,8 +1725,8 @@ if __name__ == '__main__':
     if options.p:   # set page formatting values
         try:        # space, page-height, -width, margin-left, -right, -top, -bottom
             mxm.pageFmtCmd = map (float, options.p.split (','))
-            if len (mxm.pageFmtCmd) != 7: raise Exception ('-p needs 7 values')
-        except Exception, err: parser.error (err)
+            if len (mxm.pageFmtCmd) != 7: raise ValueError ('-p needs 7 values')
+        except Exception as err: parser.error (err)
 
     abc_header, abc_voice, abc_scoredef = abc_grammar ()    # compute grammar only once per file set
     fnmext_list = []
@@ -1736,7 +1745,8 @@ if __name__ == '__main__':
         fobj = open (fnmext, 'rb')
         encoded_data = fobj.read ()
         fobj.close ()
-        fragments =  encoded_data.split ('X:')
+        abctext = encoded_data if type (encoded_data) == uni_type else decodeInput (encoded_data)
+        fragments =  abctext.split ('X:')
         preamble = fragments [0]    # tunes can be preceeded by formatting instructions
         tunes = fragments[1:]
         if not tunes and preamble: tunes, preamble = ['1\n' + preamble], ''  # tune without X:
@@ -1749,6 +1759,6 @@ if __name__ == '__main__':
             fnmNum = '%s%02d' % (fnm, itune + 1) if numtunes > 1 else fnm
             try:                                # convert string abctext -> file pad/fnmNum.xml
                 convert (pad, fnmNum, tune, options.mxl, options.r)
-            except ParseException, err: pass    # output already printed
-            except Exception, err: info ('an exception occurred.\n%s' % err)
+            except ParseException: pass         # output already printed
+            except Exception as err: info ('an exception occurred.\n%s' % err)
     info ('done in %.2f secs' % (time.time () - t_start))
