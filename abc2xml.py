@@ -1553,7 +1553,7 @@ class MusicXml:
             addElemT (credit, 'credit-words', ctext, lev + 2)
             addElem (score, credit, lev)
 
-    def parse (s, abc_string, rOpt):
+    def parse (s, abc_string, rOpt=False):
         abctext = abc_string.replace ('[I:staff ','[I:staff')  # avoid false beam breaks
         s.reset ()
         header, voices = splitHeaderVoices (abctext)
