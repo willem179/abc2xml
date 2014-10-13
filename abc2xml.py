@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 61
+VERSION = 62
 
 python3 = sys.version_info.major > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -1461,6 +1461,7 @@ class MusicXml:
                 if rn: pname = rn.group (1)
                 rn = re.search (r'(?:subname|snm|sname)="([^"]*)"', vcedef.t[2])
                 if rn: psubnm = rn.group (1)
+                vcedef.t[2] = vcedef.t[2].replace ('"%s"' % pname, '""').replace ('"%s"' % psubnm, '""')   # clear voice name to avoid false clef matches later on
                 vdefs [vid] =  pname, psubnm, vcedef.t[2]
             xs = [pObj.t[1] for maat in vce for pObj in maat if pObj.name == 'inline']  # all inline statements in vce
             s.staveDefs += [x.replace ('%5d',']') for x in xs if x.startswith ('score') or x.startswith ('staves')] # filter %%score and %%staves
@@ -1683,15 +1684,15 @@ def convert (pad, fnm, abc_string, mxl, rOpt):
     global abc_header, abc_voice, abc_scoredef          # optimisation 2: keep computed grammars
     score = mxm.parse (abc_string, rOpt)
     xmldoc = fixDoctype (score)
+    ipad, ifnm = os.path.split (fnm)                    # base name of input path is
     if pad:
         if not mxl or mxl in ['a', 'add']:
-            head, tail = os.path.split (fnm)            # base name of input path (tail) is
-            outfnm = os.path.join (pad, tail + '.xml')  # joined with path from -o option
+            outfnm = os.path.join (pad, ifnm + '.xml')  # joined with path from -o option
             outfile = open (outfnm, 'w')
             outfile.write (xmldoc)
             outfile.close ()
             info ('%s written' % outfnm, warn=0)
-        if mxl: xml2mxl (pad, fnm, data)     # also write a compressed version
+        if mxl: xml2mxl (pad, ifnm, xmldoc)              # also write a compressed version
     else:
         outfile = sys.stdout
         outfile.write (xmldoc)
