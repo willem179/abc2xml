@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 62
+VERSION = 63
 
 python3 = sys.version_info.major > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -691,7 +691,7 @@ class MusicXml:
     chordTab = compChordTab ()
     uSyms = {'~':'roll', 'H':'fermata','L':'>','M':'lowermordent','O':'coda',
              'P':'uppermordent','S':'segno','T':'trill','u':'upbow','v':'downbow'}
-    pageFmtDef = [1.764,297,210,10,10,10,10] # the MuseScore page formatting defaults for A4
+    pageFmtDef = [0.75,297,210,18,18,10,10] # the abcm2ps page formatting defaults for A4
     creditTab = {'O':'origin', 'A':'area', 'Z':'transcription', 'N':'notes', 'G':'group', 'H':'history', 'R':'rhythm',
                  'B':'book', 'D':'discography', 'F':'fileurl', 'S':'source'}
 
@@ -1526,7 +1526,8 @@ class MusicXml:
     def mkDefaults (s, score, lev):
         if s.pageFmtCmd: s.pageFmtAbc = s.pageFmtCmd
         if not s.pageFmtAbc: return # do not output the defaults if none is desired
-        space, h, w, l, r, t, b = s.pageFmtAbc
+        abcScale, h, w, l, r, t, b = s.pageFmtAbc
+        space = abcScale * 2.117    # 2.117 = 6pt = space between staff lines for scale = 1.0 in abcm2ps
         mils = 4 * space    # staff height in millimeters
         scale = 40. / mils  # tenth's per millimeter
         dflts = E.Element ('defaults')
@@ -1711,8 +1712,8 @@ if __name__ == '__main__':
 
     parser = OptionParser (usage='%prog [-h] [-r] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] <file1> [<file2> ...]', version='version %d' % VERSION)
     parser.add_option ("-o", action="store", help="store xml files in DIR", default='', metavar='DIR')
-    parser.add_option ("-m", action="store", help="skip SKIP tunes, then read at most NUM tunes", nargs=2, type='int', default=(0,1), metavar='SKIP NUM')
-    parser.add_option ("-p", action="store", help="page formatting in PFMT", default='', metavar='PFMT')
+    parser.add_option ("-m", action="store", help="skip SKIP (0) tunes, then read at most NUM (1) tunes", nargs=2, type='int', default=(0,1), metavar='SKIP NUM')
+    parser.add_option ("-p", action="store", help="pageformat PFMT (mm) = scale (0.75), pageheight (297), pagewidth (210), leftmargin (18), rightmargin (18), topmargin (10), botmargin (10)", default='', metavar='PFMT')
     parser.add_option ("-z", "--mxl", dest="mxl", help="store as compressed mxl, MODE = a(dd) or r(eplace)", default='', metavar='MODE')
     parser.add_option ("-r", action="store_true", help="show whole measure rests in merged staffs", default=False)
     options, args = parser.parse_args ()
