@@ -24,7 +24,7 @@ import types, sys, os, re, datetime
 
 VERSION = 63
 
-python3 = sys.version_info.major > 2
+python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
 if python3:
     list_type = list
