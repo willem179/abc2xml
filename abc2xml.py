@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 63
+VERSION = 64
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -121,7 +121,8 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
 
     long_decoration = Combine (oneOf ('! +') + CharsNotIn ('!+ \n') + oneOf ('! +'))
     staccato        = Literal ('.') + ~Literal ('|')    # avoid dotted barline
-    decoration      = staccato | userdef_symbol | long_decoration | slur_beg
+    pizzicato       = Literal ('!+!')   # special case: plus sign is old style deco marker
+    decoration      = staccato | userdef_symbol | long_decoration | slur_beg | pizzicato
     decorations     = OneOrMore (decoration)
     staff_decos     = decorations + ~oneOf (': | [|] []')
 
@@ -209,6 +210,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     chord_note.setParseAction (noteActn)
     rest.setParseAction (restActn)
     decorations.setParseAction (lambda t: pObj ('deco', t))
+    pizzicato.setParseAction (lambda t: ['!plus!']) # translate !+!
     slur_ends.setParseAction (lambda t: pObj ('slurs', t))
     chord.setParseAction (lambda t: pObj ('chord', t))
     tie.setParseAction (lambda t: pObj ('tie', t))
@@ -365,9 +367,29 @@ def convertChord (t):   # convert chord to sequence of notes in musicXml-style
             t.insert (i+1, nt)                  # insert chord notes after chord
         del t[i]                                # remove chord itself
 
+def post2prefix (t):    # move glissando endings in front of the note they relate to
+    def splitDecos (decos): # extract glissando endings
+        xs = [x for x in decos if '-)' in x or '~)' in x]
+        ys = [x for x in decos if not ('-)' in x or '~)' in x)]
+        return xs, ys
+    lastnote = 0        # index to the last note encountered
+    for i, x in enumerate (t):
+        if x.name == 'note': lastnote = i
+        if x.name == 'deco':
+            ds, rs = splitDecos (x.t)       # ds = glissando endings, rs = all other decos
+            if ds:                          # exchange last note with glissando endings
+                t [lastnote], t[i] = pObj ('deco', ds), t[lastnote]
+                if rs: t.insert (i+1, pObj ('deco', rs))    # other decos remain after note
+        if x.name == 'rbar' and hasattr (x, 'deco'):
+            ds, rs = splitDecos (x.deco.t)  # bar line contains all decorations after the last note
+            if ds:
+                x.deco.t = rs               # remove glissandos from bar decos
+                t.insert (lastnote, pObj ('deco', ds))      # insert them before the last note
+
 def doMaat (t):             # t is a Group() result -> the measure is in t[0]
     convertBroken (t[0])    # remove all broken rhythms and convert to normal durations
     convertChord (t[0])     # replace chords by note sequences in musicXML style
+    post2prefix (t[0])      # move postfix decorations before notes
 
 def doGrace (t):        # t is a Group() result -> the grace sequence is in t[0]
     convertChord (t[0]) # a grace sequence may have chords
@@ -388,14 +410,15 @@ def compChordTab ():    # avoid some typing work: returns mapping constant {ABC 
     elevn   = zip ('11 ma11 M11 maj11 Maj11 mi11 m11'.split (), [dom+ch11, maj+ch11, maj+ch11, maj+ch11, maj+ch11, min+ch11, min+ch11])
     return dict (list (triad) + list (seventh) + list (sixth) + list (ninth) + list (elevn))
 
-def addElem (parent, child, level):
+def addElem (parent, child, level, flg_ins=0):
     indent = 2
     chldrn = parent.getchildren ()
-    if chldrn:
+    if chldrn and not flg_ins:
         chldrn[-1].tail += indent * ' '
     else:
         parent.text = '\n' + level * indent * ' '
-    parent.append (child)
+    if flg_ins: parent.insert (0, child); level += 1
+    else:       parent.append (child)
     child.tail = '\n' + (level-1) * indent * ' '
 
 def addElemT (parent, tag, text, level):
@@ -673,11 +696,14 @@ def mkGroups (p):                   # transform parse tree into list needed for 
 class MusicXml:
     typeMap = {1:'long', 2:'breve', 4:'whole', 8:'half', 16:'quarter', 32:'eighth', 64:'16th', 128:'32nd', 256:'64th'}
     dynaMap = {'p':1,'pp':1,'ppp':1,'f':1,'ff':1,'fff':1,'mp':1,'mf':1,'sfz':1}
+    tempoMap = {'larghissimo':40, 'moderato':104, 'adagissimo':44, 'allegretto':112, 'lentissimo':48, 'allegro':120, 'largo':56,
+            'vivace':168, 'adagio':59, 'vivo':180, 'lento':62, 'presto':192, 'larghetto':66, 'allegrissimo':208, 'adagietto':76,
+            'vivacissimo':220, 'andante':88, 'prestissimo':240, 'andantino':96}
     wedgeMap = {'>(':1, '>)':1, '<(':1,'<)':1,'crescendo(':1,'crescendo)':1,'diminuendo(':1,'diminuendo)':1}
     artMap = {'.':'staccato','>':'accent','accent':'accent','wedge':'staccatissimo','tenuto':'tenuto'}
     ornMap = {'trill':'trill-mark','T':'trill-mark','turn':'turn','uppermordent':'inverted-mordent','lowermordent':'mordent',
               'pralltriller':'inverted-mordent','mordent':'mordent','turn':'turn','invertedturn':'inverted-turn'}
-    tecMap = {'upbow':'up-bow', 'downbow':'down-bow'}
+    tecMap = {'upbow':'up-bow', 'downbow':'down-bow', 'plus':'stopped'}
     capoMap = {'fine':('Fine','fine','yes'), 'D.S.':('D.S.','dalsegno','segno'), 'D.C.':('D.C.','dacapo','yes'),'dacapo':('D.C.','dacapo','yes'),
                'dacoda':('To Coda','tocoda','coda'), 'coda':('coda','coda','coda'), 'segno':('segno','segno','segno')}
     sharpness = ['Fb', 'Cb','Gb','Db','Ab','Eb','Bb','F','C','G','D','A', 'E', 'B', 'F#','C#','G#','D#','A#','E#','B#']
@@ -897,6 +923,12 @@ class MusicXml:
                     ntn = E.Element ('fermata', type='upright')
                 elif d == 'arpeggio':
                     ntn = E.Element ('arpeggiate', number='1')
+                elif d in ['-(', '~(', '-)', '~)']:
+                    lt = 'wavy'  if d[0] == '~' else 'solid'
+                    tp = 'start' if d[1] == '(' else 'stop'
+                    if d[1] == '(': tp = 'start'; s.glisnum += 1; gn = s.glisnum
+                    else:           tp = 'stop'; gn = s.glisnum; s.glisnum -= 1
+                    ntn = E.Element ('glissando', {'line-type':lt, 'number':'%d' % gn, 'type':tp})
                 else: arts.append (d); continue
                 addElem (nots, ntn, lev + 1)
             if arts:        # do only note articulations and collect staff annotations in xmldecos
@@ -932,6 +964,12 @@ class MusicXml:
                 tec = E.Element ('technical')
                 addElem (nots, tec, lev)
                 addElem (tec, E.Element (s.tecMap[a]), lev + 1)
+            elif a in ['/','//','///']:
+                orn = E.Element ('ornaments')
+                trm = E.Element ('tremolo', type='single')
+                trm.text = str (len (a))
+                addElem (nots, orn, lev)
+                addElem (orn, trm, lev + 1)
             else: decos.append (a)  # return staff annotations
         return decos
 
@@ -1156,14 +1194,16 @@ class MusicXml:
 
     def doTempo (s, maat, field, lev):
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
-        t = re.search (r'(\d)/(\d\d?)\s*=\s*([.\d]+)|([.\d]+)', field)
-        if not t: return
-        try:
-            if t.group (4):
-                num, den, upm = 1, s.unitLcur[1] , float (t.group (4))
-            else:
-                num, den, upm = int (t.group (1)), int (t.group (2)), float (t.group (3))
-        except: return  # float or int conversion failure
+        t = re.search (r'(\d)/(\d\d?)\s*=\s*(\d[.\d]*)|(\d[.\d]*)', field)
+        rtxt = re.search (r'"([^"]*)"', field) # look for text in Q: field
+        if not t:
+            if not rtxt: return
+            num, den, upm = 1, 4, s.tempoMap.get (rtxt.group (1).lower ().strip (), 120)
+        else:
+            try:
+                if t.group (4): num, den, upm = 1, s.unitLcur[1] , float (t.group (4))
+                else:           num, den, upm = int (t.group (1)), int (t.group (2)), float (t.group (3))
+            except: info ('conversion error: %s' % field); return
         if num != 1: info ('in Q: numerator > 1 in %d/%d not supported' % (num, den))
         qpm = 4. * num * upm / den
         metro = E.Element ('metronome')
@@ -1172,6 +1212,10 @@ class MusicXml:
         dir = addDirection (maat, metro, lev, gstaff, [u, pm], placement='above')
         sound = E.Element ('sound'); sound.set ('tempo', '%.2f' % qpm)
         addElem (dir, sound, lev + 1)
+        if rtxt:
+            dt = E.Element ('direction-type')
+            addElem (dir, dt, lev + 1, flg_ins = 1) # insert at begin of parent
+            addElemT (dt, 'words', rtxt.group (1), lev + 2)
 
     def mkBarline (s, maat, loc, lev, style='', dir='', ending=''):
         b = E.Element ('barline', location=loc)
@@ -1303,6 +1347,7 @@ class MusicXml:
 
     def mkPart (s, maten, id, lev, attrs, nstaves, rOpt):
         s.slurstack = []
+        s.glisnum = 0;          # xml number attribute for glissandos
         s.unitLcur = s.unitL    # set the default unit length at begin of each voice
         s.curVolta = ''
         s.lyrdash = {}
