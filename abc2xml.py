@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 64
+VERSION = 65
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -130,10 +130,9 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     rest = Optional (accidental) + rest_sym + note_length
     pitch = Optional (accidental) + basenote + Optional (octave, 0)
     note = pitch + note_length + Optional (tie) + Optional (slur_ends)
-    chord_note = Optional (decorations) + pitch + note_length + Optional (tie) + Optional (slur_ends)
-    chord_notes = OneOrMore (chord_note | rest | b1)
+    chord_note = note | decorations | rest | b1
     grace_notes = Forward ()
-    chord = Suppress ('[') + OneOrMore (chord_notes | grace_notes) + Suppress (']') + note_length + Optional (tie) + Optional (slur_ends)
+    chord = Suppress ('[') + OneOrMore (chord_note | grace_notes) + Suppress (']') + note_length + Optional (tie) + Optional (slur_ends)
     stem = note | chord | rest
 
     broken = Combine (OneOrMore ('<') | OneOrMore ('>'))
@@ -207,12 +206,11 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     grace_notes.setParseAction (doGrace)
     acciaccatura.setParseAction (lambda t: pObj ('accia', t))
     note.setParseAction (noteActn)
-    chord_note.setParseAction (noteActn)
     rest.setParseAction (restActn)
     decorations.setParseAction (lambda t: pObj ('deco', t))
     pizzicato.setParseAction (lambda t: ['!plus!']) # translate !+!
     slur_ends.setParseAction (lambda t: pObj ('slurs', t))
-    chord.setParseAction (lambda t: pObj ('chord', t))
+    chord.setParseAction (lambda t: pObj ('chord', t, 1))
     tie.setParseAction (lambda t: pObj ('tie', t))
     pitch.setParseAction (lambda t: pObj ('pitch', t))
     bare_volta.setParseAction (lambda t: ['|']) # return barline that user forgot
@@ -349,19 +347,21 @@ def convertChord (t):   # convert chord to sequence of notes in musicXml-style
             num1, den1 = x.dur.t                # chord duration
             tie = getattr (x, 'tie', None)      # chord tie
             slurs = getattr (x, 'slurs', [])    # slur endings
-            deco = getattr (x, 'deco', [])      # chord decorations
             if type (x.note) != list_type: x.note = [x.note]    # when chord has only one note ...
-            for j, nt in enumerate (x.note):    # all notes of the chord
-                num2, den2 = nt.dur.t           # note duration * chord duration
-                nt.dur.t = simplify (num1 * num2, den1 * den2)
-                if tie: nt.tie = tie            # tie on all chord notes
-                if j == 0 and deco: nt.deco = deco      # decorations only on first chord note
-                if j == 0 and slurs: nt.slurs = slurs   # slur endings only on first chord note
-                if j > 0: nt.chord = pObj ('chord', [1]) # label all but first as chord notes
-                else:                           # remember all pitches of the chord in the first note
-                    pitches = [n.pitch for n in x.note] # to implement conversion of erroneous ties to slurs
-                    nt.pitches = pObj ('pitches', pitches)
-            ins.insert (0, (i, x.note))         # high index first
+            elms = []; j = 0
+            for nt in x.objs:   # all chord elements in source order (note | decorations | rest | grace note)
+                if nt.name == 'note':
+                    num2, den2 = nt.dur.t           # note duration * chord duration
+                    nt.dur.t = simplify (num1 * num2, den1 * den2)
+                    if tie: nt.tie = tie            # tie on all chord notes
+                    if j == 0 and slurs: nt.slurs = slurs   # slur endings only on first chord note
+                    if j > 0: nt.chord = pObj ('chord', [1]) # label all but first as chord notes
+                    else:                           # remember all pitches of the chord in the first note
+                        pitches = [n.pitch for n in x.note] # to implement conversion of erroneous ties to slurs
+                        nt.pitches = pObj ('pitches', pitches)
+                    j += 1
+                if nt.name not in ['dur','tie','slurs','rest']: elms.append (nt)
+            ins.insert (0, (i, elms))           # chord position, [note|decotation|grace note]
     for i, notes in ins:                        # insert from high to low
         for nt in reversed (notes):
             t.insert (i+1, nt)                  # insert chord notes after chord
@@ -928,6 +928,7 @@ class MusicXml:
                     tp = 'start' if d[1] == '(' else 'stop'
                     if d[1] == '(': tp = 'start'; s.glisnum += 1; gn = s.glisnum
                     else:           tp = 'stop'; gn = s.glisnum; s.glisnum -= 1
+                    if s.glisnum < 0: s.glisnum = 0; continue   # stop without previous start
                     ntn = E.Element ('glissando', {'line-type':lt, 'number':'%d' % gn, 'type':tp})
                 else: arts.append (d); continue
                 addElem (nots, ntn, lev + 1)
