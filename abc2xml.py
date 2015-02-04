@@ -124,7 +124,6 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     pizzicato       = Literal ('!+!')   # special case: plus sign is old style deco marker
     decoration      = staccato | userdef_symbol | long_decoration | slur_beg | pizzicato
     decorations     = OneOrMore (decoration)
-    staff_decos     = decorations + ~oneOf (': | [|] []')
 
     tie = oneOf ('.- -')
     rest = Optional (accidental) + rest_sym + note_length
@@ -172,11 +171,11 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     bare_volta = FollowedBy (Literal ('[') + Word (nums))   # no barline, but volta follows (volta is parsed in next measure)
     bar_left = (oneOf ('[|: |: [: :') + Optional (volta)) | Optional ('|').suppress () + volta | oneOf ('| [|')
     bars = ZeroOrMore (':') + ZeroOrMore ('[') + OneOrMore (oneOf ('| ]'))
-    bar_right = Optional (decorations) + (invisible_barline | double_rep | Combine (bars) | dashed_barline | voice_overlay | bare_volta)
+    bar_right = invisible_barline | double_rep | Combine (bars) | dashed_barline | voice_overlay | bare_volta
     
     errors =  ~bar_right + Optional (Word (' \n')) + CharsNotIn (':&|', exact=1)
     linebreak = Literal ('$') | ~decorations + Literal ('!')    # no need for I:linebreak !!!
-    element = fld_or_lyr | broken | staff_decos | stem | chord_or_text | grace_notes | tuplet_start | linebreak | errors
+    element = fld_or_lyr | broken | decorations | stem | chord_or_text | grace_notes | tuplet_start | linebreak | errors
     measure      = Group (ZeroOrMore (inline_field) + Optional (bar_left) + ZeroOrMore (element) + bar_right + Optional (linebreak) + Optional (lyr_blk))
     noBarMeasure = Group (ZeroOrMore (inline_field) + Optional (bar_left) + OneOrMore (element) + Optional (linebreak) + Optional (lyr_blk))
     abc_voice = ZeroOrMore (measure) + Optional (noBarMeasure | Group (bar_left)) + ZeroOrMore (inline_field).suppress () + StringEnd ()
@@ -380,11 +379,6 @@ def post2prefix (t):    # move glissando endings in front of the note they relat
             if ds:                          # exchange last note with glissando endings
                 t [lastnote], t[i] = pObj ('deco', ds), t[lastnote]
                 if rs: t.insert (i+1, pObj ('deco', rs))    # other decos remain after note
-        if x.name == 'rbar' and hasattr (x, 'deco'):
-            ds, rs = splitDecos (x.deco.t)  # bar line contains all decorations after the last note
-            if ds:
-                x.deco.t = rs               # remove glissandos from bar decos
-                t.insert (lastnote, pObj ('deco', ds))      # insert them before the last note
 
 def doMaat (t):             # t is a Group() result -> the measure is in t[0]
     convertBroken (t[0])    # remove all broken rhythms and convert to normal durations
@@ -432,13 +426,15 @@ def mkTmod (tmnum, tmden, lev):
     addElemT (tmod, 'normal-notes', str (tmden), lev + 1)
     return tmod
 
-def addDirection (parent, elem, lev, gstaff, subelms=[], placement='below', cue_on=0):
+def addDirection (parent, elems, lev, gstaff, subelms=[], placement='below', cue_on=0):
     dir = E.Element ('direction', placement=placement)
     addElem (parent, dir, lev)
-    typ = E.Element ('direction-type')
-    addElem (dir, typ, lev + 1)
-    addElem (typ, elem, lev + 2)
-    for subel in subelms: addElem (elem, subel, lev + 3)
+    if type (elems) != list_type: elems = [(elems, subelms)]    # ugly hack to provide for multiple direction types
+    for elem, subelms in elems: # add direction types
+        typ = E.Element ('direction-type')
+        addElem (dir, typ, lev + 1)
+        addElem (typ, elem, lev + 2)
+        for subel in subelms: addElem (elem, subel, lev + 3)
     if cue_on: addElem (dir, E.Element ('level', size='cue'), lev + 1)
     if gstaff: addElemT (dir, 'staff', str (gstaff), lev + 1)
     return dir
@@ -1197,26 +1193,26 @@ class MusicXml:
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
         t = re.search (r'(\d)/(\d\d?)\s*=\s*(\d[.\d]*)|(\d[.\d]*)', field)
         rtxt = re.search (r'"([^"]*)"', field) # look for text in Q: field
-        if not t:
-            if not rtxt: return
+        if not t and not rtxt: return
+        elems = []  # [(element, sub-elements)] will be added as direction-types
+        if rtxt:
             num, den, upm = 1, 4, s.tempoMap.get (rtxt.group (1).lower ().strip (), 120)
-        else:
+            words = E.Element ('words'); words.text = rtxt.group (1)
+            elems.append ((words, []))
+        if t:
             try:
                 if t.group (4): num, den, upm = 1, s.unitLcur[1] , float (t.group (4))
                 else:           num, den, upm = int (t.group (1)), int (t.group (2)), float (t.group (3))
             except: info ('conversion error: %s' % field); return
+            metro = E.Element ('metronome')
+            u = E.Element ('beat-unit'); u.text = s.typeMap [4 * den]
+            pm = E.Element ('per-minute'); pm.text = '%.2f' % upm
+            elems.append ((metro, [u, pm]))
+        dir = addDirection (maat, elems, lev, gstaff, [], placement='above')
         if num != 1: info ('in Q: numerator > 1 in %d/%d not supported' % (num, den))
         qpm = 4. * num * upm / den
-        metro = E.Element ('metronome')
-        u = E.Element ('beat-unit'); u.text = s.typeMap [4 * den]
-        pm = E.Element ('per-minute'); pm.text = '%.2f' % upm
-        dir = addDirection (maat, metro, lev, gstaff, [u, pm], placement='above')
         sound = E.Element ('sound'); sound.set ('tempo', '%.2f' % qpm)
         addElem (dir, sound, lev + 1)
-        if rtxt:
-            dt = E.Element ('direction-type')
-            addElem (dir, dt, lev + 1, flg_ins = 1) # insert at begin of parent
-            addElemT (dt, 'words', rtxt.group (1), lev + 2)
 
     def mkBarline (s, maat, loc, lev, style='', dir='', ending=''):
         b = E.Element ('barline', location=loc)
@@ -1299,8 +1295,6 @@ class MusicXml:
                 else:               # bar must be a volta number
                     s.mkBarline (maat, 'left', lev + 1, ending=bar)
             elif x.name == 'rbar':
-                if hasattr (x, 'deco'): # MuseScore does not support this -> emergency solution
-                    s.staffDecos (x.deco.t, maat, lev + 1, bardecos=1)  # coda, segno -> next measure
                 bar = x.t[0]
                 if bar == '.|':
                     s.mkBarline (maat, 'right', lev + 1, style='dotted')
