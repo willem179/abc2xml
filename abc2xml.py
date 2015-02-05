@@ -728,6 +728,7 @@ class MusicXml:
         s.tmnum = 0         # time modification, numerator
         s.tmden = 0         # time modification, denominator
         s.ntup = 0          # number of tuplet notes remaining
+        s.trem = 0          # number of bars for tremolo
         s.tupnts = []       # all tuplet modifiers with corresp. durations: [(duration, modifier), ...]
         s.irrtup = 0        # 1 if an irregular tuplet
         s.ntype = ''        # the normal-type of a tuplet (== duration type of a normal tuplet note)
@@ -897,9 +898,18 @@ class MusicXml:
         if ndeco:               # add decorations, translate used defined symbols
             decos += [s.usrSyms.get (d, d).strip ('!+') for d in ndeco.t]
         s.nextdecos = []
-        if not (tstop or tstart or decos or slurs or s.slurbeg or tupnotation): return nt
+        if not (tstop or tstart or decos or slurs or s.slurbeg or tupnotation or s.trem): return nt
         nots = E.Element ('notations')  # notation element needed
-        if tupnotation:         # add tuplet type
+        if s.trem:  # +/- => tuple tremolo sequence / single note tremolo
+            if s.trem < 0: tupnotation = 'single'; s.trem = -s.trem
+            if not tupnotation: return  # only add notation at first or last note of a tremolo sequence
+            orn = E.Element ('ornaments')
+            trm = E.Element ('tremolo', type=tupnotation)   # type = start, stop or single
+            trm.text = str (s.trem)     # the number of bars in a tremolo note
+            addElem (nots, orn, lev + 1)
+            addElem (orn, trm, lev + 2)
+            if tupnotation == 'stop' or tupnotation == 'single': s.trem = 0
+        elif tupnotation:       # add tuplet type
             tup = E.Element ('tuplet', type=tupnotation)
             if tupnotation == 'start': tup.set ('bracket', 'yes')
             addElem (nots, tup, lev + 1)
@@ -961,12 +971,6 @@ class MusicXml:
                 tec = E.Element ('technical')
                 addElem (nots, tec, lev)
                 addElem (tec, E.Element (s.tecMap[a]), lev + 1)
-            elif a in ['/','//','///']:
-                orn = E.Element ('ornaments')
-                trm = E.Element ('tremolo', type='single')
-                trm.text = str (len (a))
-                addElem (nots, orn, lev)
-                addElem (orn, trm, lev + 1)
             else: decos.append (a)  # return staff annotations
         return decos
 
@@ -1042,6 +1046,9 @@ class MusicXml:
                 sound = E.Element ('sound'); sound.set (attr, val)
                 addElem (dir, sound, lev + 1)
             elif d == '(': s.slurbeg += 1   # start slur on next note
+            elif d in ['/-','//-','///-']:  # duplet tremolo sequence
+                s.tmnum, s.tmden, s.ntup, s.trem = 2, 1, 2, len (d) - 1
+            elif d in ['/','//','///']: s.trem = - len (d)  # single note tremolo
             else: s.nextdecos.append (d)    # keep annotation for the next note
 
     def doFields (s, maat, fieldmap, lev):
