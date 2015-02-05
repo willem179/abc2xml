@@ -404,15 +404,14 @@ def compChordTab ():    # avoid some typing work: returns mapping constant {ABC 
     elevn   = zip ('11 ma11 M11 maj11 Maj11 mi11 m11'.split (), [dom+ch11, maj+ch11, maj+ch11, maj+ch11, maj+ch11, min+ch11, min+ch11])
     return dict (list (triad) + list (seventh) + list (sixth) + list (ninth) + list (elevn))
 
-def addElem (parent, child, level, flg_ins=0):
+def addElem (parent, child, level):
     indent = 2
     chldrn = parent.getchildren ()
-    if chldrn and not flg_ins:
+    if chldrn:
         chldrn[-1].tail += indent * ' '
     else:
         parent.text = '\n' + level * indent * ' '
-    if flg_ins: parent.insert (0, child); level += 1
-    else:       parent.append (child)
+    parent.append (child)
     child.tail = '\n' + (level-1) * indent * ' '
 
 def addElemT (parent, tag, text, level):
@@ -746,7 +745,6 @@ class MusicXml:
         s.prevNote = None   # xml element of previous beamed note to correct beams (start, continue)
         s.grcbbrk = False   # remember any bbrk in a grace sequence
         s.linebrk = 0       # 1 if next measure should start with a line break
-        s.bardecos = []     # barline decorations (coda, segno) that go into the next measure (MuseScore deficiency!)
         s.nextdecos = []    # decorations for the next note
         s.prevmsre = None   # the previous measure
         s.supports_tag = 0  # issue supports-tag in xml file when abc uses explicit linebreaks
@@ -1021,7 +1019,7 @@ class MusicXml:
                 pbm.text = 'end'
         s.prevNote = None
 
-    def staffDecos (s, decos, maat, lev, bardecos=0):
+    def staffDecos (s, decos, maat, lev):
         gstaff = s.gStaffNums.get (s.vid, 0)        # staff number of the current voice        
         for d in decos:
             d = s.usrSyms.get (d, d).strip ('!+')   # try to replace user defined symbol
@@ -1033,12 +1031,10 @@ class MusicXml:
                 else: type = 'crescendo' if '<' in d or 'crescendo' in d else 'diminuendo'
                 addDirection (maat, E.Element ('wedge', type=type), lev, gstaff)
             elif d in ['coda', 'segno']:
-                if bardecos: s.bardecos.append (d)  # postpone to begin next measure
-                else:
-                    text, attr, val = s.capoMap [d]
-                    dir = addDirection (maat, E.Element (text), lev, gstaff, placement='above')
-                    sound = E.Element ('sound'); sound.set (attr, val)
-                    addElem (dir, sound, lev + 1)
+                text, attr, val = s.capoMap [d]
+                dir = addDirection (maat, E.Element (text), lev, gstaff, placement='above')
+                sound = E.Element ('sound'); sound.set (attr, val)
+                addElem (dir, sound, lev + 1)
             elif d in s.capoMap:
                 text, attr, val = s.capoMap [d]
                 words = E.Element ('words'); words.text = text
@@ -1286,9 +1282,6 @@ class MusicXml:
             e.set ('new-system', 'yes')
             addElem (maat, e, lev + 1)
             s.linebrk = 0
-        if s.bardecos:  # output coda and segno attached to the previous right barline
-            s.staffDecos (s.bardecos, maat, lev + 1)
-            s.bardecos = []
         for it, x in enumerate (t):
             if x.name == 'note' or x.name == 'rest':
                 note = s.mkNote (x, lev + 1)
