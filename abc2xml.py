@@ -743,15 +743,23 @@ class MusicXml:
         s.mdur = (4,4)      # duration of one measure
         s.gtrans = 0        # octave transposition (by clef)
         s.midprg = ['', ''] # MIDI channel nr, program nr for the current part
-        s.vid = ''          # abc voice id for the current part
+        s.vid = ''          # abc voice id for the current voice
+        s.pid = ''          # xml part id for the current voice
         s.gcue_on = 0       # insert <cue/> tag in each note
-        s.percVoice = 0     # 1 if percussion clef encountered
-        s.percMap = {}      # abc_note -> (abc staff step, midi note number, xml notehead)
+        s.percVoice = 0     # 1 if percussion enabled
+        s.percMap = {}      # (part-id, abc_pitch, xml-octave) -> (abc staff step, midi note number, xml notehead)
+        s.vcepid = {}       # voice_id -> part_id
 
     def mkPitch (s, acc, note, oct, lev):
-        if s.percVoice and (acc+note, oct) in s.percMap:    # percussion map switched off by perc=off (see doClef)
-            step, soct, midi, notehead = s.percMap [(acc+note, oct)]
+        if s.percVoice: # percussion map switched off by perc=off (see doClef)
+            tup = s.percMap.get ((s.pid, acc+note, oct), s.percMap.get (('', acc+note, oct), 0))
+            if tup: step, soct, midi, notehead = tup
+            else: step, soct = note, oct
             octnum = (4 if step.upper() == step else 5) + int (soct)
+            if not tup: # add percussion map for unmapped notes in this part
+                midi = str (octnum * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (step.upper())] + {'^':1,'_':-1}.get (acc, 0) + 12)
+                notehead = {'^':'x', '_':'circle-x'}.get (acc, 'normal')
+                s.percMap [(s.pid, acc+note, oct)] =  (note, oct, midi, notehead)
             pitch = E.Element ('unpitched')
             addElemT (pitch, 'display-step', step.upper (), lev + 1)
             addElemT (pitch, 'display-octave', str (octnum), lev + 1)
@@ -844,9 +852,6 @@ class MusicXml:
             if s.ntup == 0:             # last tuplet note (and possible chord notes there after)
                 if rdvs: tupnotation = 'stop'   # only insert notation in the real note (rdvs > 0)
                 s.cmpNormType (rdvs, lev + 1)   # compute and/or add normal-type elements (-> s.ntype)
-        if s.percVoice and acc and acc[0] in '_^':      # change notehead for percussion notes, when no percussion map
-            nh = 'x' if acc[0] == '^' else 'circle-x'
-            addElemT (nt, 'notehead', nh, lev + 1)
         if notehead: addElemT (nt, 'notehead', notehead, lev + 1)
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
         if gstaff: addElemT (nt, 'staff', str (gstaff), lev + 1)
@@ -1353,12 +1358,12 @@ class MusicXml:
         s.gcue_on = 0           # reset cue note marker for each new voice
         s.gtrans = 0            # reset octave transposition (by clef)
         s.percVoice = 0         # 1 if percussion clef encountered
-        s.percMap = {}          # abc_note -> (abc staff step, midi note number, xml notehead)
         part = E.Element ('part', id=id)
         s.overlayVnum = 0       # overlay voice number to relate ties that extend from one overlayed measure to the next
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
         attrs_cpy = attrs.copy ()   # don't change attrs itself in next line
         if gstaff == 1: attrs_cpy ['gstaff'] = nstaves  # make a grand staff
+        if 'perc' in attrs_cpy.get ('V', ''): del attrs_cpy ['K'] # remove key from percussion voice
         msre, overlay = s.mkMeasure (1, maten[0], lev + 1, attrs_cpy)
         addElem (part, msre, lev + 1)
         for i, maat in enumerate (maten[1:]):
@@ -1378,7 +1383,7 @@ class MusicXml:
             if midprog: addElemT (mi, 'midi-program', str (int (midprog) + 1), lev + 2) # compatible with abc2midi
             if midnot:  addElemT (mi, 'midi-unpitched', str (int (midnot) + 1), lev + 2)
             return (si, mi)
-        naam, subnm, midprg, percmap = partAttr [id]
+        naam, subnm, midprg = partAttr [id]
         sp = E.Element ('score-part', id='P'+id)
         nm = E.Element ('part-name')
         nm.text = naam
@@ -1389,15 +1394,15 @@ class MusicXml:
         if s.staves: instr_vids = [vids for vids in s.staves if vids[0] == id][0]
         else:        instr_vids = [id]
         inst = []
-        for id in instr_vids:
-            if id not in partAttr: continue     # error in %%score -> instr_vids may have non existing id's
-            naam, subnm, midprg, percmap = partAttr [id]
+        for iv in instr_vids:
+            if iv not in partAttr: continue     # error in %%score -> instr_vids may have non existing id's
+            naam, subnm, midprg = partAttr [iv]
             midchan, midprog = midprg
-            for _, _, midiNote, _ in percmap.values ():
-                inst.append (mkInst ('I-' + midiNote, '10', '0', midiNote, lev))
             if midchan or midprog:
-                inst.append (mkInst ('I-' + id, midchan, midprog, '', lev))
-            
+                inst.append (mkInst ('I-' + iv, midchan, midprog, '', lev))
+        partInst = [s.percMap [k] for k in s.percMap.keys () if k[0] == id] # percmaps of current part
+        for _, _, midiNote, _ in partInst:
+            inst.append (mkInst ('I-' + midiNote, '10', '0', midiNote, lev))
         for si, mi in inst: addElem (sp, si, lev + 1)
         for si, mi in inst: addElem (sp, mi, lev + 1)
         return sp, len (inst)
@@ -1439,7 +1444,7 @@ class MusicXml:
             abc, oct, step, soct, midi, head = r.groups ()      # midi note number, note head
             oct = -len (oct) if ',' in oct else len (oct)       # abc note octave
             soct = -len (soct) if ',' in soct else len (soct)   # xml step octave
-            if r: s.percMap [(abc, oct)] = (step, soct, midi, head)
+            if r: s.percMap [(s.pid, abc, oct)] = (step, soct, midi, head)
             else: info ('error in I: %s' % x)
         if x.startswith ('score') or x.startswith ('staves'):
             s.staveDefs += [x]          # collect all voice mappings
@@ -1486,13 +1491,14 @@ class MusicXml:
         else: info ('skipped I-field: %s' % x)
 
     def parseStaveDef (s, vdefs):
+        for vid in vdefs: s.vcepid [vid] = vid              # default: each voice becomes an xml part
         if not s.staveDefs: return vdefs
         for x in s.staveDefs [1:]: info ('%%%%%s dropped, multiple stave mappings not supported' % x)
         x = s.staveDefs [0]                                 # only the first %%score is honoured
         score = abc_scoredef.parseString (x) [0]
         f = lambda x: type (x) == uni_type and [x] or x
-        s.staves = lmap (f, mkStaves (score, vdefs))
-        s.grands = lmap (f, mkGrand (score, vdefs))
+        s.staves = lmap (f, mkStaves (score, vdefs))        # [[vid] for each staff]
+        s.grands = lmap (f, mkGrand (score, vdefs))         # [staff-id], staff-id == [vid][0]
         s.groups = mkGroups (score)
         vce_groups = [vids for vids in s.staves if len (vids) > 1]  # all voice groups
         d = {}                                              # for each voice group: map first voice id -> all merged voice ids
@@ -1504,11 +1510,15 @@ class MusicXml:
                     s.gStaffNums [vx] = stf_num             # to all constituant voices
                     s.gNstaves [vx] = len (gstaff)          # also remember total number of staves
         s.gStaffNumsOrg = s.gStaffNums.copy ()              # keep original allocation for abc -> xml staff map
+        for xmlpart in s.grands:
+            pid = xmlpart [0]                               # part id == first staff id == first voice id
+            vces = [v for stf in xmlpart for v in d.get (stf, [stf])]
+            for v in vces: s.vcepid [v] = pid
         return vdefs
 
     def voiceNamesAndMaps (s, ps):  # get voice names and mappings
         vdefs = {}
-        for vid, vcedef, vce in ps: # vcedef == emtpy of first pObj == voice definition
+        for vid, vcedef, vce in ps: # vcedef == emtpy or first pObj == voice definition
             pname, psubnm = '', ''  # part name and abbreviation
             if not vcedef:          # simple abc without voice definitions
                 vdefs [vid] =  pname, psubnm, ''
@@ -1685,11 +1695,12 @@ class MusicXml:
             attrmap ['V'] = voicedef    # abc text of first voice definition (after V:vid) or empty
             pid = 'P%s' % vid           # let part id start with an alpha
             s.vid = vid                 # avoid parameter passing, needed in mkNote for instrument id
+            s.pid = s.vcepid [s.vid]    # xml part-id for the current voice
             part = s.mkPart (vce, pid, lev + 1, attrmap, s.gNstaves.get (vid, 0), rOpt)
             if 'Q' in attrmap: del attrmap ['Q']    # header tempo only in first part
             parts.append (part)
             vids.append (vid)
-            partAttr [vid] = (pname, psubnm, s.midprg, s.percMap)
+            partAttr [vid] = (pname, psubnm, s.midprg)
         parts, vidsnew = mergeParts (parts, vids, s.staves, rOpt) # merge parts into staves as indicated by %%score
         parts, _ = mergeParts (parts, vidsnew, s.grands, rOpt, 1) # merge grand staves
 
