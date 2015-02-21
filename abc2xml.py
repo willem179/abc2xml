@@ -749,6 +749,7 @@ class MusicXml:
         s.percVoice = 0     # 1 if percussion enabled
         s.percMap = {}      # (part-id, abc_pitch, xml-octave) -> (abc staff step, midi note number, xml notehead)
         s.vcepid = {}       # voice_id -> part_id
+        s.percInst = {}     # (part_id, midi_number) -> 1, remember used percussion instruments
 
     def mkPitch (s, acc, note, oct, lev):
         if s.percVoice: # percussion map switched off by perc=off (see doClef)
@@ -834,7 +835,9 @@ class MusicXml:
         if dvs: addElemT (nt, 'duration', str (dvs), lev + 1)   # skip when dvs == 0, requirement of musicXML
         instId = 'I-' + (midi if midi else s.vid)
         inst = E.Element ('instrument', id=instId)              # instrument id for midi
-        if s.midprg != ['', ''] or midi: addElem (nt, inst, lev + 1)    # only add when %%midi was present
+        if s.midprg != ['', ''] or midi:
+            addElem (nt, inst, lev + 1)    # only add when %%midi was present
+            if midi: s.percInst [(s.pid, midi)] = 1 # for instrument list in mkScorePart
         addElemT (nt, 'voice', '1', lev + 1)    # default voice, for merging later
         addElemT (nt, 'type', xmltype, lev + 1) # add note type
         for i in range (ndot):          # add dots
@@ -1400,9 +1403,8 @@ class MusicXml:
             midchan, midprog = midprg
             if midchan or midprog:
                 inst.append (mkInst ('I-' + iv, midchan, midprog, '', lev))
-        partInst = [s.percMap [k] for k in s.percMap.keys () if k[0] == id] # percmaps of current part
-        for _, _, midiNote, _ in partInst:
-            inst.append (mkInst ('I-' + midiNote, '10', '0', midiNote, lev))
+        for pid, midi in s.percInst:
+            if pid == id: inst.append (mkInst ('I-' + midi, '10', '0', midi, lev))
         for si, mi in inst: addElem (sp, si, lev + 1)
         for si, mi in inst: addElem (sp, mi, lev + 1)
         return sp, len (inst)
