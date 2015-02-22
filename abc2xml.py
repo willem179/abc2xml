@@ -403,6 +403,7 @@ def addElemT (parent, tag, text, level):
     e = E.Element (tag)
     e.text = text
     addElem (parent, e, level)
+    return e
     
 def mkTmod (tmnum, tmden, lev):
     tmod = E.Element ('time-modification')
@@ -748,6 +749,7 @@ class MusicXml:
         s.gcue_on = 0       # insert <cue/> tag in each note
         s.percVoice = 0     # 1 if percussion enabled
         s.percMap = {}      # (part-id, abc_pitch, xml-octave) -> (abc staff step, midi note number, xml notehead)
+        s.pMapFound = 0     # at least one I:percmap has been found
         s.vcepid = {}       # voice_id -> part_id
         s.percInst = {}     # (part_id, midi_number) -> 1, remember used percussion instruments
 
@@ -760,6 +762,7 @@ class MusicXml:
             if not tup: # add percussion map for unmapped notes in this part
                 midi = str (octnum * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (step.upper())] + {'^':1,'_':-1}.get (acc, 0) + 12)
                 notehead = {'^':'x', '_':'circle-x'}.get (acc, 'normal')
+                if s.pMapFound: info ('no I:percmap for: %s%s in part %s, voice %s' % (acc+note, -oct*',' if oct<0 else oct*"'", s.pid, s.vid))
                 s.percMap [(s.pid, acc+note, oct)] =  (note, oct, midi, notehead)
             pitch = E.Element ('unpitched')
             addElemT (pitch, 'display-step', step.upper (), lev + 1)
@@ -855,7 +858,9 @@ class MusicXml:
             if s.ntup == 0:             # last tuplet note (and possible chord notes there after)
                 if rdvs: tupnotation = 'stop'   # only insert notation in the real note (rdvs > 0)
                 s.cmpNormType (rdvs, lev + 1)   # compute and/or add normal-type elements (-> s.ntype)
-        if notehead: addElemT (nt, 'notehead', notehead, lev + 1)
+        if notehead:
+            nh = addElemT (nt, 'notehead', notehead.replace ('+',''), lev + 1)
+            if '+' in notehead: nh.set ('filled', 'yes')
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
         if gstaff: addElemT (nt, 'staff', str (gstaff), lev + 1)
         s.doBeams (n, nt, den, lev + 1)
@@ -1065,7 +1070,7 @@ class MusicXml:
             trans_oct = re.search (r'([+-^_])(8|15)', field)
             cue_onoff = re.search (r'cue=(on|off)', field)
             if re.search (r'perc', field):  # percussion clef or new style perc=off
-                s.percVoice = 0 if re.search (r'perc[^=]*=\s*off', field) else 1
+                s.percVoice = 0 if re.search (r'perc[^=]*=\s*(off|fal)', field) else 1
             if clefn:
                 clef = clefn.group ()
             if clefm:
@@ -1442,11 +1447,17 @@ class MusicXml:
                 s.pageFmtAbc [n] = float (x) * u   # convert ABC values to millimeters
             else: info ('error in page format: %s' % x)
         def readPercMap (x):    # parse I:percmap <abc_note> <step> <MIDI> <notehead>
-            r = re.search (r"percmap\s*([_^]*[A-Ga-g])([,']*)\s*([A-Ga-g])([,']*)\s*(\d+)\s*(\S*)", x)
-            abc, oct, step, soct, midi, head = r.groups ()      # midi note number, note head
-            oct = -len (oct) if ',' in oct else len (oct)       # abc note octave
-            soct = -len (soct) if ',' in soct else len (soct)   # xml step octave
-            if r: s.percMap [(s.pid, abc, oct)] = (step, soct, midi, head)
+            def midiVal (acc, step, oct):   # abc note -> midi note number
+                return oct * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (step.upper())] + {'^':1,'_':-1}.get (acc, 0) + 60
+            acc, step, oct = r'([_^]*)', r'([A-Ga-g])' , r"([,']*)"
+            abc = acc + step + oct          # abc note
+            nhd = r'(\w*[- ]?\w*\+?)'       # xml notehead with optional + for filled
+            r = re.search (r'percmap\s*' + abc +'\s*'+ r'(?:(\*)|' + step + oct +')\s*'+ r'(?:(\d+)|' + abc +')\s*'+ nhd, x)
+            acc, astep, aoct, nast, nstep, noct, midi, macc, mstep, moct, head = r.groups ()
+            aoct, noct, moct = [-len (x) if ',' in x else len (x) for x in [aoct, noct or '', moct or '']]
+            midi = midi if midi else str (midiVal (macc, mstep, moct))
+            if nast: nstep, noct = astep, aoct
+            if r: s.percMap [(s.pid, acc + astep, aoct)] = (nstep, noct, midi, head)
             else: info ('error in I: %s' % x)
         if x.startswith ('score') or x.startswith ('staves'):
             s.staveDefs += [x]          # collect all voice mappings
@@ -1489,7 +1500,7 @@ class MusicXml:
                     return [ch, prg]
             r = re.search (r'transpose[^-\d]*(-?\d+)', x)
             if r: return [r.group (1)]
-        elif x.startswith ('percmap'): readPercMap (x)
+        elif x.startswith ('percmap'): readPercMap (x); s.pMapFound = 1
         else: info ('skipped I-field: %s' % x)
 
     def parseStaveDef (s, vdefs):
