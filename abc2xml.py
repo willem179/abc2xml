@@ -859,8 +859,8 @@ class MusicXml:
                 if rdvs: tupnotation = 'stop'   # only insert notation in the real note (rdvs > 0)
                 s.cmpNormType (rdvs, lev + 1)   # compute and/or add normal-type elements (-> s.ntype)
         if notehead:
-            nh = addElemT (nt, 'notehead', notehead.replace ('+',''), lev + 1)
-            if '+' in notehead: nh.set ('filled', 'yes')
+            nh = addElemT (nt, 'notehead', notehead.replace ('+','').replace ('-',''), lev + 1)
+            if notehead[-1] in '+-': nh.set ('filled', 'yes' if notehead[-1] == '+' else 'no')
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
         if gstaff: addElemT (nt, 'staff', str (gstaff), lev + 1)
         s.doBeams (n, nt, den, lev + 1)
@@ -1173,7 +1173,8 @@ class MusicXml:
                     atts.append ((2, k))
                 doClef ()
             elif ftype == 'L':
-                s.unitLcur = lmap (int, field.split ('/'))
+                try: s.unitLcur = lmap (int, field.split ('/'))
+                except: s.unitLcur = (1,8)
                 if len (s.unitLcur) == 1 or s.unitLcur[1] not in s.typeMap:
                     info ('L:%s is not allowed, 1/8 assumed' % field)
                     s.unitLcur = 1,8
@@ -1223,7 +1224,7 @@ class MusicXml:
                 else:           num, den, upm = int (t.group (1)), int (t.group (2)), float (t.group (3))
             except: info ('conversion error: %s' % field); return
             metro = E.Element ('metronome')
-            u = E.Element ('beat-unit'); u.text = s.typeMap [4 * den]
+            u = E.Element ('beat-unit'); u.text = s.typeMap.get (4 * den, 'quarter')
             pm = E.Element ('per-minute'); pm.text = '%.2f' % upm
             elems.append ((metro, [u, pm]))
         dir = addDirection (maat, elems, lev, gstaff, [], placement='above')
@@ -1453,12 +1454,12 @@ class MusicXml:
             abc = acc + step + oct          # abc note
             nhd = r'(\w*[- ]?\w*\+?)'       # xml notehead with optional + for filled
             r = re.search (r'percmap\s*' + abc +'\s*'+ r'(?:(\*)|' + step + oct +')\s*'+ r'(?:(\d+)|' + abc +')\s*'+ nhd, x)
+            if not r: info ('error in I: %s' % x); return
             acc, astep, aoct, nast, nstep, noct, midi, macc, mstep, moct, head = r.groups ()
             aoct, noct, moct = [-len (x) if ',' in x else len (x) for x in [aoct, noct or '', moct or '']]
             midi = midi if midi else str (midiVal (macc, mstep, moct))
             if nast: nstep, noct = astep, aoct
-            if r: s.percMap [(s.pid, acc + astep, aoct)] = (nstep, noct, midi, head)
-            else: info ('error in I: %s' % x)
+            s.percMap [(s.pid, acc + astep, aoct)] = (nstep, noct, midi, head)
         if x.startswith ('score') or x.startswith ('staves'):
             s.staveDefs += [x]          # collect all voice mappings
         elif x.startswith ('staffwidth'): info ('skipped I-field: %s' % x)
