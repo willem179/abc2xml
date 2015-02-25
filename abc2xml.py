@@ -466,7 +466,7 @@ def splitHeaderVoices (abctext):
         if not x and nx == 1: break     # end of tune
         x = r3.sub ('I:', x)            # replace %% -> I:
         x2 = r1.sub ('', x)             # remove comment
-        while x2.endswith ('*') and not x2.startswith ('w:'):
+        while x2.endswith ('*') and not (x2.startswith ('w:') or 'percmap' in x2):
             x2 = x2[:-1]                # remove old syntax for right adjusting
         if not x2: continue             # empty line
         if x2[:2] == 'W:': continue     # skip W: lyrics
@@ -859,7 +859,7 @@ class MusicXml:
                 if rdvs: tupnotation = 'stop'   # only insert notation in the real note (rdvs > 0)
                 s.cmpNormType (rdvs, lev + 1)   # compute and/or add normal-type elements (-> s.ntype)
         if notehead:
-            nh = addElemT (nt, 'notehead', notehead.replace ('+','').replace ('-',''), lev + 1)
+            nh = addElemT (nt, 'notehead', re.sub (r'[+-]$', '', notehead), lev + 1)
             if notehead[-1] in '+-': nh.set ('filled', 'yes' if notehead[-1] == '+' else 'no')
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
         if gstaff: addElemT (nt, 'staff', str (gstaff), lev + 1)
@@ -1449,15 +1449,16 @@ class MusicXml:
             else: info ('error in page format: %s' % x)
         def readPercMap (x):    # parse I:percmap <abc_note> <step> <MIDI> <notehead>
             def midiVal (acc, step, oct):   # abc note -> midi note number
-                return oct * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (step.upper())] + {'^':1,'_':-1}.get (acc, 0) + 60
-            acc, step, oct = r'([_^]*)', r'([A-Ga-g])' , r"([,']*)"
+                oct = (4 if step.upper() == step else 5) + int (oct)
+                return oct * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (step.upper())] + {'^':1,'_':-1,'=':0}.get (acc, 0) + 12
+            acc, step, oct = r'([_^=]*)', r'([A-Ga-g])' , r"([,']*)"
             abc = acc + step + oct          # abc note
-            nhd = r'(\w*[- ]?\w*\+?)'       # xml notehead with optional + for filled
-            r = re.search (r'percmap\s*' + abc +'\s*'+ r'(?:(\*)|' + step + oct +')\s*'+ r'(?:(\d+)|' + abc +')\s*'+ nhd, x)
+            nhd = r'(\w*[- ]?\w*\+?)?'      # optional xml notehead with optional + for filled
+            r = re.search (r'percmap\s*' + abc +'\s*'+ r'(?:(\*)|' + step + oct +')\s*'+ r'(?:(\*|\d+)|' + abc +')\s*'+ nhd, x)
             if not r: info ('error in I: %s' % x); return
             acc, astep, aoct, nast, nstep, noct, midi, macc, mstep, moct, head = r.groups ()
             aoct, noct, moct = [-len (x) if ',' in x else len (x) for x in [aoct, noct or '', moct or '']]
-            midi = midi if midi else str (midiVal (macc, mstep, moct))
+            midi = str (midiVal (acc, astep, aoct)) if midi == '*' else midi if midi else str (midiVal (macc, mstep, moct))
             if nast: nstep, noct = astep, aoct
             s.percMap [(s.pid, acc + astep, aoct)] = (nstep, noct, midi, head)
         if x.startswith ('score') or x.startswith ('staves'):
