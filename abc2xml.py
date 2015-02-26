@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 66
+VERSION = 67
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -755,15 +755,16 @@ class MusicXml:
 
     def mkPitch (s, acc, note, oct, lev):
         if s.percVoice: # percussion map switched off by perc=off (see doClef)
-            tup = s.percMap.get ((s.pid, acc+note, oct), s.percMap.get (('', acc+note, oct), 0))
+            octq = int (oct) + s.gtrans     # honour the octave= transposition when querying percmap
+            tup = s.percMap.get ((s.pid, acc+note, octq), s.percMap.get (('', acc+note, octq), 0))
             if tup: step, soct, midi, notehead = tup
-            else: step, soct = note, oct
+            else: step, soct = note, octq
             octnum = (4 if step.upper() == step else 5) + int (soct)
             if not tup: # add percussion map for unmapped notes in this part
                 midi = str (octnum * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (step.upper())] + {'^':1,'_':-1}.get (acc, 0) + 12)
                 notehead = {'^':'x', '_':'circle-x'}.get (acc, 'normal')
                 if s.pMapFound: info ('no I:percmap for: %s%s in part %s, voice %s' % (acc+note, -oct*',' if oct<0 else oct*"'", s.pid, s.vid))
-                s.percMap [(s.pid, acc+note, oct)] =  (note, oct, midi, notehead)
+                s.percMap [(s.pid, acc+note, octq)] =  (note, octq, midi, notehead)
             pitch = E.Element ('unpitched')
             addElemT (pitch, 'display-step', step.upper (), lev + 1)
             addElemT (pitch, 'display-octave', str (octnum), lev + 1)
