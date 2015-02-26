@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 65
+VERSION = 66
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -366,24 +366,9 @@ def convertChord (t):   # convert chord to sequence of notes in musicXml-style
             t.insert (i+1, nt)                  # insert chord notes after chord
         del t[i]                                # remove chord itself
 
-def post2prefix (t):    # move glissando endings in front of the note they relate to
-    def splitDecos (decos): # extract glissando endings
-        xs = [x for x in decos if '-)' in x or '~)' in x]
-        ys = [x for x in decos if not ('-)' in x or '~)' in x)]
-        return xs, ys
-    lastnote = 0        # index to the last note encountered
-    for i, x in enumerate (t):
-        if x.name == 'note': lastnote = i
-        if x.name == 'deco':
-            ds, rs = splitDecos (x.t)       # ds = glissando endings, rs = all other decos
-            if ds:                          # exchange last note with glissando endings
-                t [lastnote], t[i] = pObj ('deco', ds), t[lastnote]
-                if rs: t.insert (i+1, pObj ('deco', rs))    # other decos remain after note
-
 def doMaat (t):             # t is a Group() result -> the measure is in t[0]
     convertBroken (t[0])    # remove all broken rhythms and convert to normal durations
     convertChord (t[0])     # replace chords by note sequences in musicXML style
-    post2prefix (t[0])      # move postfix decorations before notes
 
 def doGrace (t):        # t is a Group() result -> the grace sequence is in t[0]
     convertChord (t[0]) # a grace sequence may have chords
@@ -1158,7 +1143,8 @@ class MusicXml:
                     atts.append ((2, k))
                 doClef ()
             elif ftype == 'L':
-                s.unitLcur = lmap (int, field.split ('/'))
+                try: s.unitLcur = lmap (int, field.split ('/'))
+                except: s.unitLcur = (1,8)
                 if len (s.unitLcur) == 1 or s.unitLcur[1] not in s.typeMap:
                     info ('L:%s is not allowed, 1/8 assumed' % field)
                     s.unitLcur = 1,8
@@ -1208,7 +1194,7 @@ class MusicXml:
                 else:           num, den, upm = int (t.group (1)), int (t.group (2)), float (t.group (3))
             except: info ('conversion error: %s' % field); return
             metro = E.Element ('metronome')
-            u = E.Element ('beat-unit'); u.text = s.typeMap [4 * den]
+            u = E.Element ('beat-unit'); u.text = s.typeMap.get (4 * den, 'quarter')
             pm = E.Element ('per-minute'); pm.text = '%.2f' % upm
             elems.append ((metro, [u, pm]))
         dir = addDirection (maat, elems, lev, gstaff, [], placement='above')
@@ -1323,7 +1309,7 @@ class MusicXml:
                 gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
                 addDirection (maat, words, lev + 1, gstaff, placement=place)
             elif x.name == 'inline':
-                fieldtype, fieldval = x.t[:2]
+                fieldtype, fieldval = x.t[0], ' '.join (x.t[1:])
                 s.doFields (maat, {fieldtype:fieldval}, lev + 1)
             elif x.name == 'accia': s.acciatura = 1
             elif x.name == 'linebrk':
