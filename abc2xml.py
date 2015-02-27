@@ -1066,7 +1066,7 @@ class MusicXml:
             clef, gtrans = 0, 0
             clefn = re.search (r'alto1|alto2|alto4|alto|tenor|bass3|bass|treble|perc|none', field)
             clefm = re.search (r"(?:^m=| m=|middle=)([A-Ga-g])([,']*)", field)
-            trans_oct2 = re.search (r'octave=([-+]\d)', field)
+            trans_oct2 = re.search (r'octave=([-+]?\d)', field)
             trans = re.search (r'(?:^t=| t=|transpose=)(-?[\d]+)', field)
             trans_oct = re.search (r'([+-^_])(8|15)', field)
             cue_onoff = re.search (r'cue=(on|off)', field)
@@ -1094,10 +1094,10 @@ class MusicXml:
                     if trans_oct.group (2) == '15': n *= 2  # 8 => 1 octave, 15 => 2 octaves
                     addElemT (c, 'clef-octave-change', str (n), lev + 2) # transpose print out
                     if trans_oct.group (1) in '+-': s.gtrans += n   # also transpose all pitches with one octave
-                if trans_oct2:
-                    n = int (trans_oct2.group (1))
-                    s.gtrans += n
                 atts.append ((7, c))
+            if trans_oct2:  # octave= can also be in a K: field
+                n = int (trans_oct2.group (1))
+                s.gtrans = gtrans + n
             if trans != None:   # add transposition in semitones
                 e = E.Element ('transpose')
                 addElemT (e, 'chromatic', str (trans.group (1)), lev + 3)
@@ -1491,6 +1491,7 @@ class MusicXml:
         elif x.startswith ('MIDI') or x.startswith ('midi'):
             r1 = re.search (r'program *(\d*) +(\d+)', x)
             r2 = re.search (r'channel\D*(\d+)', x)
+            r3 = re.search (r"drummap\s+([^_=]*)([A-Ga-g])([,']*)\s+(\d+)", x)
             if r1: ch, prg = r1.groups ()        # channel nr or '', program nr
             if r2: ch, prg = r2.group (1), ''    # channel nr only
             if r1 or r2:
@@ -1501,6 +1502,11 @@ class MusicXml:
                     s.midprg[0] = ch
                 else:   # repeated midi def -> insert instument change
                     return [ch, prg]
+            if r3:      # translate drummap to percmap
+                acc, step, oct, midi = r3.groups ()
+                oct = -len (oct) if ',' in x else len (oct)
+                notehead = 'x' if acc == '^' else 'circle-x' if acc == '_' else 'normal'
+                s.percMap [(s.pid, acc + step, oct)] = (step, oct, midi, notehead)
             r = re.search (r'transpose[^-\d]*(-?\d+)', x)
             if r: return [r.group (1)]
         elif x.startswith ('percmap'): readPercMap (x); s.pMapFound = 1
