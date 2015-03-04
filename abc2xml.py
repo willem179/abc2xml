@@ -1067,13 +1067,14 @@ class MusicXml:
             snd = E.Element ('sound')
             instId = 'I%s_%s' % (s.pid, s.midprg[0])
             mi = E.Element ('midi-instrument', id=instId)
+            addElem (snd, mi, lev + 2); xch = 0
+            if midchan != s.midprg [0]: addElemT (mi, 'midi-channel', midchan, lev + 3); xch = 1
+            if midprog != s.midprg [1]: addElemT (mi, 'midi-program', str (int (midprog) + 1), lev + 3); xch = 1
+            if not xch: return
             gstaff = s.gStaffNums.get (s.vid, 0)        # staff number of the current voice        
             words = E.Element ('words'); words.text = 'Midi prog: %s' % midprog
             dir = addDirection (maat, words, lev, gstaff, placement='above')
             addElem (dir, snd, lev + 1)
-            addElem (snd, mi, lev + 2)
-            if midchan: addElemT (mi, 'midi-channel', midchan, lev + 3)
-            if midprog: addElemT (mi, 'midi-program', str (int (midprog) + 1), lev + 3)
         def doClef (field):
             if re.search (r'perc', field):  # percussion clef or new style perc=off
                 s.percVoice = 0 if re.search (r'perc[^=]*=\s*(off|fal)', field) else 1
@@ -1495,7 +1496,7 @@ class MusicXml:
                 ch, prg = ch or s.midprg [0], prg or s.midprg [1]
                 if (s.pid, s.midprg [0], s.midprg [1]) in s.midiInst: return (ch, prg) # -> instrument change (in doFields)
                 else:
-                    if not ch: ch = str (len (s.midiInst) + 1)  # choose the next free channel
+                    if not ch: ch = str (len ([c for _,c,_ in s.midiInst if c != '10']) + 1)  # choose the next free channel
                     s.midprg = [ch, prg]  # mknote: new instrument -> s.midiInst
             if r3:      # translate drummap to percmap
                 acc, step, oct, midi = r3.groups ()
