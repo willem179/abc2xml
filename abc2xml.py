@@ -838,7 +838,7 @@ class MusicXml:
             dvs = dvs * s.tmden // s.tmnum
         if dvs: addElemT (nt, 'duration', str (dvs), lev + 1)   # skip when dvs == 0, requirement of musicXML
         if s.midprg != ['', ''] or midi: # only add when %%midi was present or percussion
-            instId = 'I%s_%s' % (s.pid, 'X' + midi if midi else s.midprg [0])
+            instId = 'I%s-%s' % (s.pid, 'X' + midi if midi else s.midprg [0])
             chan, midi = ('10', midi) if midi else s.midprg
             inst = E.Element ('instrument', id=instId)  # instrument id for midi
             addElem (nt, inst, lev + 1)
@@ -1065,11 +1065,11 @@ class MusicXml:
     def doFields (s, maat, fieldmap, lev):
         def instChange (midchan, midprog):
             snd = E.Element ('sound')
-            instId = 'I%s_%s' % (s.pid, s.midprg[0])
+            instId = 'I%s-%s' % (s.pid, s.midprg[0])
             mi = E.Element ('midi-instrument', id=instId)
             addElem (snd, mi, lev + 2); xch = 0
-            if midchan != s.midprg [0]: addElemT (mi, 'midi-channel', midchan, lev + 3); xch = 1
-            if midprog != s.midprg [1]: addElemT (mi, 'midi-program', str (int (midprog) + 1), lev + 3); xch = 1
+            if midchan and midchan != s.midprg [0]: addElemT (mi, 'midi-channel', midchan, lev + 3); xch = 1
+            if midprog and midprog != s.midprg [1]: addElemT (mi, 'midi-program', str (int (midprog) + 1), lev + 3); xch = 1
             if not xch: return
             gstaff = s.gStaffNums.get (s.vid, 0)        # staff number of the current voice        
             words = E.Element ('words'); words.text = 'Midi prog: %s' % midprog
@@ -1392,7 +1392,7 @@ class MusicXml:
 
     def mkScorePart (s, id, vids_p, partAttr, lev):
         def mkInst (pid, midchan, midprog, midnot, lev):
-            instId = 'I%s_%s' % (pid, 'X' + midnot if midnot else midchan)
+            instId = 'I%s-%s' % (pid, 'X' + midnot if midnot else midchan)
             si = E.Element ('score-instrument', id=instId)
             addElemT (si, 'instrument-name', naam, lev + 2)
             mi = E.Element ('midi-instrument', id=instId)
@@ -1496,7 +1496,10 @@ class MusicXml:
                 ch, prg = ch or s.midprg [0], prg or s.midprg [1]
                 if (s.pid, s.midprg [0], s.midprg [1]) in s.midiInst: return (ch, prg) # -> instrument change (in doFields)
                 else:
-                    if not ch: ch = str (len ([c for _,c,_ in s.midiInst if c != '10']) + 1)  # choose the next free channel
+                    if not ch:
+                        cs = [c for p,c,m in s.midiInst if c != '10' and m == prg and p == s.pid] # scan existing instruments for this part
+                        if cs: ch = cs [0]  # no new channel needed, instrument already exists (for another voice of this part)
+                        else: ch = str (len ([c for _,c,_ in s.midiInst if c != '10']) + 1)  # choose the next free channel
                     s.midprg = [ch, prg]  # mknote: new instrument -> s.midiInst
             if r3:      # translate drummap to percmap
                 acc, step, oct, midi = r3.groups ()
