@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 66
+VERSION = 67
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -815,7 +815,7 @@ class MusicXml:
             dvs = dvs * s.tmden // s.tmnum
         if dvs: addElemT (nt, 'duration', str (dvs), lev + 1)   # skip when dvs == 0, requirement of musicXML
         inst = E.Element ('instrument', id='I-'+s.vid)          # instrument id for midi
-        if s.midprg != ['', '']: addElem (nt, inst, lev + 1)    # only add when %%midi was present
+        if s.midprg != ['', ''] and n.name != 'rest': addElem (nt, inst, lev + 1)    # only add when %%midi was present
         addElemT (nt, 'voice', '1', lev + 1)    # default voice, for merging later
         addElemT (nt, 'type', xmltype, lev + 1) # add note type
         for i in range (ndot):          # add dots
@@ -1360,8 +1360,10 @@ class MusicXml:
         snm = E.Element ('part-abbreviation')
         snm.text = subnm
         if subnm: addElem (sp, snm, lev + 1)    # only add if subname was given
-        if s.staves: instr_vids = [vids for vids in s.staves if vids[0] == id][0]
-        else:        instr_vids = [id]
+        ps = [pids for pids in s.grands if pids[0] == id]
+        instr_vids = [id] if not ps else []
+        for vids in s.staves:
+            if vids[0] in ps[0]: instr_vids += vids
         inst = []
         for id in instr_vids:
             if id not in partAttr: continue     # error in %%score -> instr_vids may have non existing id's
