@@ -752,6 +752,7 @@ class MusicXml:
         s.pMapFound = 0     # at least one I:percmap has been found
         s.vcepid = {}       # voice_id -> part_id
         s.midiInst = {}     # inst_id -> (part_id, voice_id, channel, midi_number), remember instruments used
+        s.instMap = {}      # voice_id -> voice_id (voice uses instrument of another voice in same part)
 
     def mkPitch (s, acc, note, oct, lev):
         if s.percVoice: # percussion map switched off by perc=off (see doClef)
@@ -837,8 +838,8 @@ class MusicXml:
         if s.ntup >= 0:                 # modify duration for tuplet notes
             dvs = dvs * s.tmden // s.tmnum
         if dvs: addElemT (nt, 'duration', str (dvs), lev + 1)   # skip when dvs == 0, requirement of musicXML
-        if (s.midprg != ['', ''] or midi) and n.name != 'rest': # only add when %%midi was present or percussion
-            instId = 'I-%s' % ('X' + midi if midi else s.vid)
+        if (s.midprg [1] or midi) and n.name != 'rest': # only add when %%midi was present or percussion
+            instId = 'I-%s' % ('X' + midi if midi else s.instMap.get (s.vid, s.vid))
             chan, midi = ('10', midi) if midi else s.midprg
             inst = E.Element ('instrument', id=instId)  # instrument id for midi
             addElem (nt, inst, lev + 1)
@@ -1065,7 +1066,7 @@ class MusicXml:
     def doFields (s, maat, fieldmap, lev):
         def instChange (midchan, midprog):
             snd = E.Element ('sound')
-            instId = 'I-%s' % s.vid
+            instId = 'I-%s' % s.instMap.get (s.vid, s.vid)
             mi = E.Element ('midi-instrument', id=instId)
             addElem (snd, mi, lev + 2); xch = 0
             if midchan and midchan != s.midprg [0]: addElemT (mi, 'midi-channel', midchan, lev + 3); xch = 1
@@ -1493,11 +1494,11 @@ class MusicXml:
             if r2: ch, prg = r2.group (1), ''   # channel nr only
             if r1 or r2:
                 ch, prg = ch or s.midprg [0], prg or s.midprg [1]
-                #~ ms = [midprg for id, (pid, vid, ch, midprg) in s.midiInst.items () if pid == s.pid]
-                #~ if prg in ms: return (ch, prg) # -> instrument change (in doFields)
-                instId = 'I-%s' % ('X' + s.midprg [1] if s.midprg [0] == '10' else s.vid)
-                if instId in s.midiInst: return (ch, prg) # -> instrument change (in doFields)
-                else: s.midprg = [ch, prg]      # mknote: new instrument -> s.midiInst
+                ms = [midprg for id, (pid, vid, _, midprg) in s.midiInst.items () if pid == s.pid]
+                vs = [vid for id, (pid, vid, _, midprg) in s.midiInst.items () if pid == s.pid]
+                if s.vid in vs: return (ch, prg)    # -> instrument change (in doFields)
+                if prg in ms: s.instMap [s.vid] = vs [ms.index (prg)]   # permanently map this voice to the existing instrument
+                else: s.midprg = [ch, prg]          # mknote: new instrument -> s.midiInst
             if r3:      # translate drummap to percmap
                 acc, step, oct, midi = r3.groups ()
                 oct = -len (oct) if ',' in x else len (oct)
