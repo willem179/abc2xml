@@ -1719,12 +1719,6 @@ class MusicXml:
             parts.append (part)
             vids.append (vid)
             partAttr [vid] = (pname, psubnm, s.midprg)
-
-            if s.midprg != ['', '']:    # when a part has only rests
-                instId = 'I-%s' % s.vid
-                chan, midi = s.midprg
-                s.midiInst [instId] = (s.pid, s.vid, chan, midi)
-
         parts, vidsnew = mergeParts (parts, vids, s.staves, rOpt) # merge parts into staves as indicated by %%score
         parts, vidsnew = mergeParts (parts, vidsnew, s.grands, rOpt, 1) # merge grand staves
 
