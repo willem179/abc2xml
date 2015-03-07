@@ -751,7 +751,7 @@ class MusicXml:
         s.percMap = {}      # (part-id, abc_pitch, xml-octave) -> (abc staff step, midi note number, xml notehead)
         s.pMapFound = 0     # at least one I:percmap has been found
         s.vcepid = {}       # voice_id -> part_id
-        s.midiInst = {}     # (part_id, channel, midi_number) -> 1, remember instruments used
+        s.midiInst = {}     # inst_id -> (part_id, voice_id, channel, midi_number), remember instruments used
 
     def mkPitch (s, acc, note, oct, lev):
         if s.percVoice: # percussion map switched off by perc=off (see doClef)
@@ -837,12 +837,12 @@ class MusicXml:
         if s.ntup >= 0:                 # modify duration for tuplet notes
             dvs = dvs * s.tmden // s.tmnum
         if dvs: addElemT (nt, 'duration', str (dvs), lev + 1)   # skip when dvs == 0, requirement of musicXML
-        if s.midprg != ['', ''] or midi: # only add when %%midi was present or percussion
-            instId = 'I%s-%s' % (s.pid, 'X' + midi if midi else s.midprg [0])
+        if (s.midprg != ['', ''] or midi) and n.name != 'rest': # only add when %%midi was present or percussion
+            instId = 'I-%s' % ('X' + midi if midi else s.vid)
             chan, midi = ('10', midi) if midi else s.midprg
             inst = E.Element ('instrument', id=instId)  # instrument id for midi
             addElem (nt, inst, lev + 1)
-            s.midiInst [(s.pid, chan, midi)] = 1 # for instrument list in mkScorePart
+            s.midiInst [instId] = (s.pid, s.vid, chan, midi)   # for instrument list in mkScorePart
         addElemT (nt, 'voice', '1', lev + 1)    # default voice, for merging later
         addElemT (nt, 'type', xmltype, lev + 1) # add note type
         for i in range (ndot):          # add dots
@@ -1065,7 +1065,7 @@ class MusicXml:
     def doFields (s, maat, fieldmap, lev):
         def instChange (midchan, midprog):
             snd = E.Element ('sound')
-            instId = 'I%s-%s' % (s.pid, s.midprg[0])
+            instId = 'I-%s' % s.vid
             mi = E.Element ('midi-instrument', id=instId)
             addElem (snd, mi, lev + 2); xch = 0
             if midchan and midchan != s.midprg [0]: addElemT (mi, 'midi-channel', midchan, lev + 3); xch = 1
@@ -1391,10 +1391,9 @@ class MusicXml:
         return part
 
     def mkScorePart (s, id, vids_p, partAttr, lev):
-        def mkInst (pid, midchan, midprog, midnot, lev):
-            instId = 'I%s-%s' % (pid, 'X' + midnot if midnot else midchan)
+        def mkInst (instId, vid, midchan, midprog, midnot, lev):
             si = E.Element ('score-instrument', id=instId)
-            addElemT (si, 'instrument-name', naam, lev + 2)
+            addElemT (si, 'instrument-name', partAttr.get (vid, [''])[0], lev + 2)
             mi = E.Element ('midi-instrument', id=instId)
             if midchan: addElemT (mi, 'midi-channel', midchan, lev + 2)
             if midprog: addElemT (mi, 'midi-program', str (int (midprog) + 1), lev + 2) # compatible with abc2midi
@@ -1409,9 +1408,9 @@ class MusicXml:
         snm.text = subnm
         if subnm: addElem (sp, snm, lev + 1)    # only add if subname was given
         inst = []
-        for pid, chan, midprg in s.midiInst:
+        for instId, (pid, vid, chan, midprg) in sorted (s.midiInst.items ()):
             midprg, midnot = ('0', midprg) if chan == '10' else (midprg, '')
-            if pid == id: inst.append (mkInst (pid, chan, midprg, midnot, lev))
+            if pid == id: inst.append (mkInst (instId, vid, chan, midprg, midnot, lev))
         for si, mi in inst: addElem (sp, si, lev + 1)
         for si, mi in inst: addElem (sp, mi, lev + 1)
         return sp
@@ -1494,13 +1493,11 @@ class MusicXml:
             if r2: ch, prg = r2.group (1), ''   # channel nr only
             if r1 or r2:
                 ch, prg = ch or s.midprg [0], prg or s.midprg [1]
-                if (s.pid, s.midprg [0], s.midprg [1]) in s.midiInst: return (ch, prg) # -> instrument change (in doFields)
-                else:
-                    if not ch:
-                        cs = [c for p,c,m in s.midiInst if c != '10' and m == prg and p == s.pid] # scan existing instruments for this part
-                        if cs: ch = cs [0]  # no new channel needed, instrument already exists (for another voice of this part)
-                        else: ch = str (len ([c for _,c,_ in s.midiInst if c != '10']) + 1)  # choose the next free channel
-                    s.midprg = [ch, prg]  # mknote: new instrument -> s.midiInst
+                #~ ms = [midprg for id, (pid, vid, ch, midprg) in s.midiInst.items () if pid == s.pid]
+                #~ if prg in ms: return (ch, prg) # -> instrument change (in doFields)
+                instId = 'I-%s' % ('X' + s.midprg [1] if s.midprg [0] == '10' else s.vid)
+                if instId in s.midiInst: return (ch, prg) # -> instrument change (in doFields)
+                else: s.midprg = [ch, prg]      # mknote: new instrument -> s.midiInst
             if r3:      # translate drummap to percmap
                 acc, step, oct, midi = r3.groups ()
                 oct = -len (oct) if ',' in x else len (oct)
@@ -1722,6 +1719,12 @@ class MusicXml:
             parts.append (part)
             vids.append (vid)
             partAttr [vid] = (pname, psubnm, s.midprg)
+
+            if s.midprg != ['', '']:    # when a part has only rests
+                instId = 'I-%s' % s.vid
+                chan, midi = s.midprg
+                s.midiInst [instId] = (s.pid, s.vid, chan, midi)
+
         parts, vidsnew = mergeParts (parts, vids, s.staves, rOpt) # merge parts into staves as indicated by %%score
         parts, vidsnew = mergeParts (parts, vidsnew, s.grands, rOpt, 1) # merge grand staves
 
@@ -1733,7 +1736,7 @@ class MusicXml:
         addElem (score, partlist, lev + 1)
         for ip, part in enumerate (parts):
             pid = vidsnew [ip]  # vidsnew == [abc-voice-id of the first voice for each part]
-            nInstrs = len ([1 for ipid, chan, midi in s.midiInst if ipid == pid])
+            nInstrs = len ([1 for ipid, _, _, _ in s.midiInst.values () if ipid == pid])
             if nInstrs < 2 and part.find ('measure/note/unpitched') == None:
                 removeElems (part, 'measure/note', 'instrument')    # no instrument tag needed for one- or no-instrument parts
             addElem (score, part, lev + 1)
