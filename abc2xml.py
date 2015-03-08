@@ -1365,7 +1365,7 @@ class MusicXml:
         for vids in s.staves:
             if vids[0] in ps[0]: instr_vids += vids
         inst = []
-        for id in instr_vids:
+        for id in sorted (instr_vids):
             if id not in partAttr: continue     # error in %%score -> instr_vids may have non existing id's
             naam, subnm, midprg = partAttr [id]
             midchan, midprog = midprg
