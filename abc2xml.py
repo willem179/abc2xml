@@ -842,7 +842,7 @@ class MusicXml:
             chan, midi = ('10', midi) if midi else s.midprg
             inst = E.Element ('instrument', id=instId)  # instrument id for midi
             addElem (nt, inst, lev + 1)
-            s.midiInst [instId] = (s.pid, s.vid, chan, midi)   # for instrument list in mkScorePart
+            if instId not in s.midiInst: s.midiInst [instId] = (s.pid, s.vid, chan, midi)   # for instrument list in mkScorePart
         addElemT (nt, 'voice', '1', lev + 1)    # default voice, for merging later
         addElemT (nt, 'type', xmltype, lev + 1) # add note type
         for i in range (ndot):          # add dots
@@ -1063,22 +1063,25 @@ class MusicXml:
             else: s.nextdecos.append (d)    # keep annotation for the next note
 
     def doFields (s, maat, fieldmap, lev):
-        def instChange (midchan, midprog):
-            snd = E.Element ('sound')
+        def instDir (midelm, midnum, dirtxt):
             instId = 'I-%s' % s.vid
+            gstaff = s.gStaffNums.get (s.vid, 0)        # staff number of the current voice
+            words = E.Element ('words'); words.text = dirtxt % midnum
+            snd = E.Element ('sound')
             mi = E.Element ('midi-instrument', id=instId)
-            addElem (snd, mi, lev + 2); xch = 0
-            if midchan and midchan != s.midprg [0]: addElemT (mi, 'midi-channel', midchan, lev + 3); xch = 1
-            if midprog and midprog != s.midprg [1]: addElemT (mi, 'midi-program', str (int (midprog) + 1), lev + 3); xch = 1
-            if not xch: return
-            gstaff = s.gStaffNums.get (s.vid, 0)        # staff number of the current voice        
-            words = E.Element ('words'); words.text = 'Midi prog: %s' % midprog
             dir = addDirection (maat, words, lev, gstaff, placement='above')
             addElem (dir, snd, lev + 1)
+            addElem (snd, mi, lev + 2)
+            addElemT (mi, midelm, midnum, lev + 3)
+        def addTrans (n):
+            e = E.Element ('transpose')
+            addElemT (e, 'chromatic', n, lev + 2)  # n == signed number string given after transpose
+            atts.append ((9, e))
         def doClef (field):
-            if re.search (r'perc', field):  # percussion clef or new style perc=off
-                s.percVoice = 0 if re.search (r'perc[^=]*=\s*(off|fal)', field) else 1
-                field = re.sub (r'perc\s*=\s*(\D)*', '', field)   # erase the perc= for proper clef matching
+            if re.search (r'perc|map', field):  # percussion clef or new style perc=on or map=perc
+                r = re.search (r'(perc|map)\s*=\s*(\S*)', field)
+                s.percVoice = 0 if r and r.group (2) not in ['on','true','perc'] else 1
+                field = re.sub (r'(perc|map)\s*=\s*(\S*)', '', field)   # erase the perc= for proper clef matching
             clef, gtrans = 0, 0
             clefn = re.search (r'alto1|alto2|alto4|alto|tenor|bass3|bass|treble|perc|none', field)
             clefm = re.search (r"(?:^m=| m=|middle=)([A-Ga-g])([,']*)", field)
@@ -1196,12 +1199,7 @@ class MusicXml:
             elif ftype == 'V':
                 doClef (field)
             elif ftype == 'I':
-                xs = s.doField_I (ftype, field)
-                if xs and len (xs) == 2: instChange (xs [0], xs [1])    # issue instrument change
-                if xs and len (xs) == 1:    # when "%%MIDI transpose" matched insert 'attribute/transpose/chromatic'
-                    e = E.Element ('transpose')
-                    addElemT (e, 'chromatic', xs[0], lev + 2)  # xs[0] == signed number string given after transpose
-                    atts.append ((9, e))
+                s.doField_I (ftype, field, instDir, addTrans)
             elif ftype == 'Q':
                 s.doTempo (maat, field, lev)
             elif ftype in 'TCOAZNGHRBDFSU':
@@ -1436,7 +1434,10 @@ class MusicXml:
                 addElem (partlist, sp, lev + 1)
         return partlist
 
-    def doField_I (s, type, x):
+    def doField_I (s, type, x, instDir=lambda x,y,z:0, addTrans=lambda x:0):
+        def instChange (midchan, midprog):  # instDir -> doFields
+            if midchan and midchan != s.midprg [0]: instDir ('midi-channel', midchan, 'chan: %s')
+            if midprog and midprog != s.midprg [1]: instDir ('midi-program', str (int (midprog) + 1), 'prog: %s')
         def readPfmt (x, n): # read ABC page formatting constant
             if not s.pageFmtAbc: s.pageFmtAbc = s.pageFmtDef    # set the default values on first change
             ro = re.search (r'[^.\d]*([\d.]+)\s*(cm|in|pt)?', x)    # float followed by unit
@@ -1458,6 +1459,7 @@ class MusicXml:
             aoct, noct, moct = [-len (x) if ',' in x else len (x) for x in [aoct, noct or '', moct or '']]
             midi = str (midiVal (acc, astep, aoct)) if midi == '*' else midi if midi else str (midiVal (macc, mstep, moct))
             if nast: nstep, noct = astep, aoct
+            head = head.replace ('-',' ').replace (' x','-x')   # convert abc note head names to xml
             s.percMap [(s.pid, acc + astep, aoct)] = (nstep, noct, midi, head)
         if x.startswith ('score') or x.startswith ('staves'):
             s.staveDefs += [x]          # collect all voice mappings
@@ -1493,18 +1495,16 @@ class MusicXml:
             if r2: ch, prg = r2.group (1), ''   # channel nr only
             if r1 or r2:
                 ch, prg = ch or s.midprg [0], prg or s.midprg [1]
-                #~ ms = [midprg for id, (pid, vid, ch, midprg) in s.midiInst.items () if pid == s.pid]
-                #~ if prg in ms: return (ch, prg) # -> instrument change (in doFields)
-                instId = 'I-%s' % ('X' + s.midprg [1] if s.midprg [0] == '10' else s.vid)
-                if instId in s.midiInst: return (ch, prg) # -> instrument change (in doFields)
-                else: s.midprg = [ch, prg]      # mknote: new instrument -> s.midiInst
+                instId = 'I-%s' % s.vid         # only look for real instruments, no percussion
+                if instId in s.midiInst: instChange (ch, prg)   # -> instrument change
+                s.midprg = [ch, prg]            # mknote: new instrument -> s.midiInst
             if r3:      # translate drummap to percmap
                 acc, step, oct, midi = r3.groups ()
                 oct = -len (oct) if ',' in x else len (oct)
                 notehead = 'x' if acc == '^' else 'circle-x' if acc == '_' else 'normal'
                 s.percMap [(s.pid, acc + step, oct)] = (step, oct, midi, notehead)
             r = re.search (r'transpose[^-\d]*(-?\d+)', x)
-            if r: return [r.group (1)]
+            if r: addTrans (r.group (1))        # addTrans -> doFields
         elif x.startswith ('percmap'): readPercMap (x); s.pMapFound = 1
         else: info ('skipped I-field: %s' % x)
 
@@ -1719,12 +1719,9 @@ class MusicXml:
             parts.append (part)
             vids.append (vid)
             partAttr [vid] = (pname, psubnm, s.midprg)
-
             if s.midprg != ['', '']:    # when a part has only rests
                 instId = 'I-%s' % s.vid
-                chan, midi = s.midprg
-                s.midiInst [instId] = (s.pid, s.vid, chan, midi)
-
+                if instId not in s.midiInst: s.midiInst [instId] = (s.pid, s.vid, s.midprg [0], s.midprg [1])
         parts, vidsnew = mergeParts (parts, vids, s.staves, rOpt) # merge parts into staves as indicated by %%score
         parts, vidsnew = mergeParts (parts, vidsnew, s.grands, rOpt, 1) # merge grand staves
 
