@@ -838,7 +838,7 @@ class MusicXml:
             dvs = dvs * s.tmden // s.tmnum
         if dvs: addElemT (nt, 'duration', str (dvs), lev + 1)   # skip when dvs == 0, requirement of musicXML
         if (s.midprg != ['', ''] or midi) and n.name != 'rest': # only add when %%midi was present or percussion
-            instId = 'I-%s' % ('X' + midi if midi else s.vid)
+            instId = 'I%s-%s' % (s.pid, 'X' + midi if midi else s.vid)
             chan, midi = ('10', midi) if midi else s.midprg
             inst = E.Element ('instrument', id=instId)  # instrument id for midi
             addElem (nt, inst, lev + 1)
@@ -1064,7 +1064,7 @@ class MusicXml:
 
     def doFields (s, maat, fieldmap, lev):
         def instDir (midelm, midnum, dirtxt):
-            instId = 'I-%s' % s.vid
+            instId = 'I%s-%s' % (s.pid, s.vid)
             gstaff = s.gStaffNums.get (s.vid, 0)        # staff number of the current voice
             words = E.Element ('words'); words.text = dirtxt % midnum
             snd = E.Element ('sound')
@@ -1434,7 +1434,7 @@ class MusicXml:
                 addElem (partlist, sp, lev + 1)
         return partlist
 
-    def doField_I (s, type, x, instDir=lambda x,y,z:0, addTrans=lambda x:0):
+    def doField_I (s, type, x, instDir, addTrans):
         def instChange (midchan, midprog):  # instDir -> doFields
             if midchan and midchan != s.midprg [0]: instDir ('midi-channel', midchan, 'chan: %s')
             if midprog and midprog != s.midprg [1]: instDir ('midi-program', str (int (midprog) + 1), 'prog: %s')
@@ -1495,8 +1495,8 @@ class MusicXml:
             if r2: ch, prg = r2.group (1), ''   # channel nr only
             if r1 or r2:
                 ch, prg = ch or s.midprg [0], prg or s.midprg [1]
-                instId = 'I-%s' % s.vid         # only look for real instruments, no percussion
-                if instId in s.midiInst: instChange (ch, prg)   # -> instrument change
+                instId = 'I%s-%s' % (s.pid, s.vid)              # only look for real instruments, no percussion
+                if instId in s.midiInst: instChange (ch, prg)   # instChance -> doFields
                 s.midprg = [ch, prg]            # mknote: new instrument -> s.midiInst
             if r3:      # translate drummap to percmap
                 acc, step, oct, midi = r3.groups ()
@@ -1579,7 +1579,7 @@ class MusicXml:
             sym = fld.t[2].strip ('!+')
             s.usrSyms [value] = sym
         elif type == 'I':
-            s.doField_I (type, value)
+            s.doField_I (type, value, lambda x,y,z:0, lambda x:0)
         elif type == 'Q':
             attrmap[type] = value
         elif type in s.creditTab: s.credits [s.creditTab [type]] = value
@@ -1720,7 +1720,7 @@ class MusicXml:
             vids.append (vid)
             partAttr [vid] = (pname, psubnm, s.midprg)
             if s.midprg != ['', '']:    # when a part has only rests
-                instId = 'I-%s' % s.vid
+                instId = 'I%s-%s' % (s.pid, s.vid)
                 if instId not in s.midiInst: s.midiInst [instId] = (s.pid, s.vid, s.midprg [0], s.midprg [1])
         parts, vidsnew = mergeParts (parts, vids, s.staves, rOpt) # merge parts into staves as indicated by %%score
         parts, vidsnew = mergeParts (parts, vidsnew, s.grands, rOpt, 1) # merge grand staves
