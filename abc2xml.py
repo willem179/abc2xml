@@ -1089,6 +1089,7 @@ class MusicXml:
             trans = re.search (r'(?:^t=| t=|transpose=)(-?[\d]+)', field)
             trans_oct = re.search (r'([+-^_])(8|15)', field)
             cue_onoff = re.search (r'cue=(on|off)', field)
+            stafflines = re.search (r'stafflines=\s*(\d)', field)
             if clefn:
                 clef = clefn.group ()
             if clefm:
@@ -1120,6 +1121,10 @@ class MusicXml:
                 addElemT (e, 'chromatic', str (trans.group (1)), lev + 3)
                 atts.append ((9, e))
             if cue_onoff: s.gcue_on = cue_onoff.group (1) == 'on'
+            if stafflines:
+                e = E.Element ('staff-details')
+                addElemT (e, 'staff-lines', stafflines.group (1), lev + 2)
+                atts.append ((8, e))
         atts = []               # collect xml attribute elements [(order-number, xml-element), ..]
         for ftype, field in fieldmap.items ():
             if not field:       # skip empty fields
