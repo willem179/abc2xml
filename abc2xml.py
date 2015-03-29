@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 67
+VERSION = 68
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -674,6 +674,13 @@ def mkGroups (p):                   # transform parse tree into list needed for 
             xs.append (p.t[0])
     return xs
 
+def stepTrans (step, soct, clef):   # [A-G] (1...8)
+    if clef.startswith ('bass'):
+        nm7 = 'C,D,E,F,G,A,B'.split (',')
+        n = 14 + nm7.index (step) - 12  # two octaves extra to avoid negative numbers
+        step, soct = nm7 [n % 7], soct + n / 7 - 2  # subtract two octaves again
+    return step, soct
+
 class MusicXml:
     typeMap = {1:'long', 2:'breve', 4:'whole', 8:'half', 16:'quarter', 32:'eighth', 64:'16th', 128:'32nd', 256:'64th'}
     dynaMap = {'p':1,'pp':1,'ppp':1,'f':1,'ff':1,'fff':1,'mp':1,'mf':1,'sfz':1}
@@ -765,6 +772,8 @@ class MusicXml:
                 notehead = {'^':'x', '_':'circle-x'}.get (acc, 'normal')
                 if s.pMapFound: info ('no I:percmap for: %s%s in part %s, voice %s' % (acc+note, -oct*',' if oct<0 else oct*"'", s.pid, s.vid))
                 s.percMap [(s.pid, acc+note, octq)] =  (note, octq, midi, notehead)
+            else:       # correct step value for clef
+                step, octnum = stepTrans (step.upper (), octnum, s.curClef)
             pitch = E.Element ('unpitched')
             addElemT (pitch, 'display-step', step.upper (), lev + 1)
             addElemT (pitch, 'display-octave', str (octnum), lev + 1)
@@ -1100,6 +1109,7 @@ class MusicXml:
                 if clef not in ['perc', 'none']: clef = s.clefLineMap [nUp]
             if clef:
                 s.gtrans = gtrans   # only change global tranposition when a clef is really defined
+                s.curClef = clef    # keep track of current abc clef (for percmap)
                 sign, line = s.clefMap [clef]
                 if not sign: return
                 c = E.Element ('clef')
@@ -1377,6 +1387,7 @@ class MusicXml:
         s.gcue_on = 0           # reset cue note marker for each new voice
         s.gtrans = 0            # reset octave transposition (by clef)
         s.percVoice = 0         # 1 if percussion clef encountered
+        s.curClef = ''          # current abc clef (for percmap)
         part = E.Element ('part', id=id)
         s.overlayVnum = 0       # overlay voice number to relate ties that extend from one overlayed measure to the next
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
