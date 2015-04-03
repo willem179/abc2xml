@@ -1109,7 +1109,7 @@ class MusicXml:
                 if clef not in ['perc', 'none']: clef = s.clefLineMap [nUp]
             if clef:
                 s.gtrans = gtrans   # only change global tranposition when a clef is really defined
-                s.curClef = clef    # keep track of current abc clef (for percmap)
+                if clef != 'none': s.curClef = clef       # keep track of current abc clef (for percmap)
                 sign, line = s.clefMap [clef]
                 if not sign: return
                 c = E.Element ('clef')
