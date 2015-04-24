@@ -729,7 +729,6 @@ class MusicXml:
         s.keyAlts = {}      # alterations implied by key
         s.msreAlts = {}     # temporarily alterations
         s.curVolta = ''     # open volta bracket
-        s.slurstack = []    # stack of open slur numbers
         s.title = ''        # title of music
         s.creator = {}      # {creator-type -> creator string}
         s.credits = {}      # {credit-type -> string}
@@ -963,19 +962,22 @@ class MusicXml:
             if arts:        # do only note articulations and collect staff annotations in xmldecos
                 rest = s.doArticulations (nots, arts, lev + 1)
                 if rest: info ('unhandled note decorations: %s' % rest)
-        while s.slurbeg > 0:
-            s.slurbeg -= 1
+        for i in range (s.slurbeg): # create slurs beginning on this note
             slurnum = len (s.slurstack) + 1
             s.slurstack.append (slurnum)
             ntn = E.Element ('slur', number='%d' % slurnum, type='start')
             addElem (nots, ntn, lev + 1)            
-        if slurs:           # these are only slur endings
-            for d in slurs.t:
-                if not s.slurstack: break   # no more open slurs
-                slurnum = s.slurstack.pop ()
+        if slurs:               # these are only slur endings
+            ix = len (s.slurstack) - s.slurbeg                      # exclude slurs started on this note
+            oldslr, newslr = s.slurstack [:ix], s.slurstack [ix:]   # old slurs, slurs started on this note
+            for d in slurs.t:           # slurs to be closed on this note
+                if not oldslr: break    # no more open old slurs
+                slurnum = oldslr.pop () # only close old slurs
                 slur = E.Element ('slur', number='%d' % slurnum, type='stop')
                 addElem (nots, slur, lev + 1)
-        if nots.getchildren() != []:        # only add notations if not empty
+            s.slurstack = oldslr + newslr
+        s.slurbeg = 0
+        if nots.getchildren() != []:    # only add notations if not empty
             addElem (nt, nots, lev)
 
     def doArticulations (s, nots, arts, lev):
