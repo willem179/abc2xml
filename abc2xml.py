@@ -962,21 +962,18 @@ class MusicXml:
             if arts:        # do only note articulations and collect staff annotations in xmldecos
                 rest = s.doArticulations (nots, arts, lev + 1)
                 if rest: info ('unhandled note decorations: %s' % rest)
-        for i in range (s.slurbeg): # create slurs beginning on this note
+        if slurs:               # these are only slur endings
+            for d in slurs.t:           # slurs to be closed on this note
+                if not s.slurstack: break    # no more open old slurs
+                slurnum = s.slurstack.pop ()
+                slur = E.Element ('slur', number='%d' % slurnum, type='stop')
+                addElem (nots, slur, lev + 1)
+        while s.slurbeg > 0:    # create slurs beginning on this note
+            s.slurbeg -= 1
             slurnum = len (s.slurstack) + 1
             s.slurstack.append (slurnum)
             ntn = E.Element ('slur', number='%d' % slurnum, type='start')
             addElem (nots, ntn, lev + 1)            
-        if slurs:               # these are only slur endings
-            ix = len (s.slurstack) - s.slurbeg                      # exclude slurs started on this note
-            oldslr, newslr = s.slurstack [:ix], s.slurstack [ix:]   # old slurs, slurs started on this note
-            for d in slurs.t:           # slurs to be closed on this note
-                if not oldslr: break    # no more open old slurs
-                slurnum = oldslr.pop () # only close old slurs
-                slur = E.Element ('slur', number='%d' % slurnum, type='stop')
-                addElem (nots, slur, lev + 1)
-            s.slurstack = oldslr + newslr
-        s.slurbeg = 0
         if nots.getchildren() != []:    # only add notations if not empty
             addElem (nt, nots, lev)
 
