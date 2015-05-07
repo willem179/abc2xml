@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 68
+VERSION = 69
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -721,6 +721,7 @@ class MusicXml:
         s.tmden = 0         # time modification, denominator
         s.ntup = 0          # number of tuplet notes remaining
         s.trem = 0          # number of bars for tremolo
+        s.intrem = 0        # mark tremolo sequence (for duration doubling)
         s.tupnts = []       # all tuplet modifiers with corresp. durations: [(duration, modifier), ...]
         s.irrtup = 0        # 1 if an irregular tuplet
         s.ntype = ''        # the normal-type of a tuplet (== duration type of a normal tuplet note)
@@ -795,7 +796,14 @@ class MusicXml:
         return pitch, alter, '', ''
 
     def mkNote (s, n, lev):
+        isgrace = getattr (n, 'grace', '')
+        ischord = getattr (n, 'chord', '')
+        if s.ntup >= 0 and not isgrace and not ischord:
+            s.ntup -= 1                 # count tuplet notes only on non-chord, non grace notes
+            if s.ntup == -1 and s.trem <= 0:
+                s.intrem = 0            # tremolo pair ends at first note that is not a new tremolo pair (s.trem > 0)
         nnum, nden = n.dur.t            # abc dutation of note
+        if s.intrem: nnum += nnum       # double duration of tremolo duplets
         if nden == 0: nden = 1          # occurs with illegal ABC like: "A2 1". Now interpreted as A2/1
         num, den = simplify (nnum * s.unitLcur[0], nden * s.unitLcur[1])  # normalised with unit length
         if den > 64:    # limit denominator to 64
@@ -811,7 +819,7 @@ class MusicXml:
         if num == 3: ndot = 1; den = den // 2   # look for dotted notes
         if num == 7: ndot = 2; den = den // 4
         nt = E.Element ('note')
-        if getattr (n, 'grace', ''):    # a grace note (and possibly a chord note)
+        if isgrace:                     # a grace note (and possibly a chord note)
             grace = E.Element ('grace')
             if s.acciatura: grace.set ('slash', 'yes'); s.acciatura = 0
             addElem (nt, grace, lev + 1)
@@ -820,11 +828,10 @@ class MusicXml:
         if s.gcue_on:                   # insert cue tag
             cue = E.Element ('cue')
             addElem (nt, cue, lev + 1)
-        if getattr (n, 'chord', ''):    # a chord note
+        if ischord:                     # a chord note
             chord = E.Element ('chord')
             addElem (nt, chord, lev + 1)
             rdvs = 0                    # chord notes no real duration
-        if rdvs and s.ntup >= 0: s.ntup -= 1    # count tuplet notes only on non-chord, non grace notes (rdvs > 0)
         if den not in s.typeMap:        # take the nearest smaller legal duration
             info ('illegal duration %d/%d' % (nnum, nden))
             den = min (x for x in s.typeMap.keys () if x > den)
@@ -1066,7 +1073,7 @@ class MusicXml:
                 addElem (dir, sound, lev + 1)
             elif d == '(': s.slurbeg += 1   # start slur on next note
             elif d in ['/-','//-','///-']:  # duplet tremolo sequence
-                s.tmnum, s.tmden, s.ntup, s.trem = 2, 1, 2, len (d) - 1
+                s.tmnum, s.tmden, s.ntup, s.trem, s.intrem = 2, 1, 2, len (d) - 1, 1
             elif d in ['/','//','///']: s.trem = - len (d)  # single note tremolo
             else: s.nextdecos.append (d)    # keep annotation for the next note
 
@@ -1307,7 +1314,7 @@ class MusicXml:
 
     def mkMeasure (s, i, t, lev, fieldmap={}):
         s.msreAlts = {}
-        s.ntup = -1
+        s.ntup, s.trem, s.intrem = -1, 0, 0
         s.acciatura = 0 # next grace element gets acciatura attribute
         overlay = 0
         maat = E.Element ('measure', number = str(i))
