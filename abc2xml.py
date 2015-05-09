@@ -681,6 +681,24 @@ def stepTrans (step, soct, clef):   # [A-G] (1...8)
         step, soct = nm7 [n % 7], soct + n / 7 - 2  # subtract two octaves again
     return step, soct
 
+def reduceMids (parts, vidsnew, midiInst):       # remove redundant instruments from a part
+    for pid, part in zip (vidsnew, parts):
+        mids, repls, has_perc = {}, {}, 0
+        for ipid, ivid, ch, prg in midiInst.values ():
+            if ipid != pid: continue                # only instruments from part pid
+            if ch == '10': has_perc = 1; continue   # only consider non percussion instruments
+            instId, inst = 'I%s-%s' % (ipid, ivid), (ch, prg)
+            if inst in mids:                        # midi instrument already defined in this part
+                repls [instId]  = mids [inst]       # remember to replace instId by inst (see below)
+                del midiInst [instId]               # instId is redundant
+            else: mids [inst] = instId              # collect unique instruments in this part
+        if len (mids) < 2 and not has_perc:         # only one instrument used -> no instrument tags needed in notes
+            removeElems (part, 'measure/note', 'instrument')    # no instrument tag needed for one- or no-instrument parts
+        else:
+            for e in part.findall ('measure/note/instrument'):
+                id = e.get ('id')                   # replace all redundant instrument Id's
+                if id in repls: e.set ('id', repls [id])
+
 class MusicXml:
     typeMap = {1:'long', 2:'breve', 4:'whole', 8:'half', 16:'quarter', 32:'eighth', 64:'16th', 128:'32nd', 256:'64th'}
     dynaMap = {'p':1,'pp':1,'ppp':1,'f':1,'ff':1,'fff':1,'mp':1,'mf':1,'sfz':1}
@@ -1746,6 +1764,7 @@ class MusicXml:
                 if instId not in s.midiInst: s.midiInst [instId] = (s.pid, s.vid, s.midprg [0], s.midprg [1])
         parts, vidsnew = mergeParts (parts, vids, s.staves, rOpt) # merge parts into staves as indicated by %%score
         parts, vidsnew = mergeParts (parts, vidsnew, s.grands, rOpt, 1) # merge grand staves
+        reduceMids (parts, vidsnew, s.midiInst)
 
         s.mkIdentification (score, lev)
         s.mkDefaults (score, lev + 1)
@@ -1753,14 +1772,10 @@ class MusicXml:
 
         partlist = s.mkPartlist (vids, partAttr, lev + 1)
         addElem (score, partlist, lev + 1)
-        for ip, part in enumerate (parts):
-            pid = vidsnew [ip]  # vidsnew == [abc-voice-id of the first voice for each part]
-            nInstrs = len ([1 for ipid, _, _, _ in s.midiInst.values () if ipid == pid])
-            if nInstrs < 2 and part.find ('measure/note/unpitched') == None:
-                removeElems (part, 'measure/note', 'instrument')    # no instrument tag needed for one- or no-instrument parts
-            addElem (score, part, lev + 1)
+        for ip, part in enumerate (parts): addElem (score, part, lev + 1)
 
         return score
+
 
 def decodeInput (data_string):
     try:        enc = 'utf-8';   unicode_string = data_string.decode (enc)
