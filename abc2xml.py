@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 69
+VERSION = 70
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -724,7 +724,7 @@ class MusicXml:
     uSyms = {'~':'roll', 'H':'fermata','L':'>','M':'lowermordent','O':'coda',
              'P':'uppermordent','S':'segno','T':'trill','u':'upbow','v':'downbow'}
     pageFmtDef = [0.75,297,210,18,18,10,10] # the abcm2ps page formatting defaults for A4
-    creditTab = {'O':'origin', 'A':'area', 'Z':'transcription', 'N':'notes', 'G':'group', 'H':'history', 'R':'rhythm',
+    metaTab = {'O':'origin', 'A':'area', 'Z':'transcription', 'N':'notes', 'G':'group', 'H':'history', 'R':'rhythm',
                  'B':'book', 'D':'discography', 'F':'fileurl', 'S':'source'}
 
     def __init__ (s):
@@ -750,7 +750,7 @@ class MusicXml:
         s.curVolta = ''     # open volta bracket
         s.title = ''        # title of music
         s.creator = {}      # {creator-type -> creator string}
-        s.credits = {}      # {credit-type -> string}
+        s.metadata = {}     # {metadata-type -> string}
         s.lyrdash = {}      # {lyric number -> 1 if dash between syllables}
         s.usrSyms = s.uSyms # user defined symbols
         s.prevNote = None   # xml element of previous beamed note to correct beams (start, continue)
@@ -1622,13 +1622,16 @@ class MusicXml:
             s.doField_I (type, value, lambda x,y,z:0, lambda x:0)
         elif type == 'Q':
             attrmap[type] = value
-        elif type in s.creditTab: s.credits [s.creditTab [type]] = value
+        elif type in s.metaTab: s.metadata [s.metaTab [type]] = value
         else:
             info ('skipped header: %s' % fld)
 
     def mkIdentification (s, score, lev):
         if s.title:
             addElemT (score, 'movement-title', s.title, lev + 1)
+            #~ w = E.Element ('work')
+            #~ addElem (score, w, lev + 1)
+            #~ addElemT (w, 'work-title', s.title, lev + 2)
         ident = E.Element ('identification')
         addElem (score, ident, lev + 1)
         if s.creator:
@@ -1647,6 +1650,7 @@ class MusicXml:
         encodingDate = E.Element ('encoding-date')
         encodingDate.text = str (datetime.date.today ())
         addElem (encoding, encodingDate, lev + 3)
+        s.addMeta (ident, lev + 2)
 
     def mkDefaults (s, score, lev):
         if s.pageFmtCmd: s.pageFmtAbc = s.pageFmtCmd
@@ -1672,13 +1676,18 @@ class MusicXml:
         addElemT (margins, 'top-margin', '%g' % (t * scale), lev + 3)
         addElemT (margins, 'bottom-margin', '%g' % (b * scale), lev + 3)
 
-    def mkCredits (s, score, lev):
-        if not s.credits: return
-        for ctype, ctext in s.credits.items ():
-            credit = E.Element ('credit', page='1')
-            addElemT (credit, 'credit-type', ctype, lev + 2)
-            addElemT (credit, 'credit-words', ctext, lev + 2)
-            addElem (score, credit, lev)
+    def addMeta (s, parent, lev):
+        if not s.metadata: return
+        misc = E.Element ('miscellaneous')
+        mf = 0
+        for ctype, ctext in s.metadata.items ():
+            if ctype == 'source':
+                addElemT (parent, 'source', ctext, lev)
+            else:
+                mf = E.Element ('miscellaneous-field', name=ctype)
+                mf.text = ctext
+                addElem (misc, mf, lev + 1)
+        if mf != 0: addElem (parent, misc, lev)
 
     def parse (s, abc_string, rOpt=False):
         abctext = abc_string.replace ('[I:staff ','[I:staff')  # avoid false beam breaks
@@ -1734,7 +1743,7 @@ class MusicXml:
         s.unitL = (1, 8)
         s.title = ''
         s.creator = {}  # {creator type -> name string}
-        s.credits = {}  # {credit type -> string}
+        s.metadata = {} # {metadata type -> string}
         score = E.Element ('score-partwise')
         attrmap = {'Div': str (s.divisions), 'K':'C treble', 'M':'4/4'}
         for res in hs:
@@ -1768,7 +1777,6 @@ class MusicXml:
 
         s.mkIdentification (score, lev)
         s.mkDefaults (score, lev + 1)
-        s.mkCredits (score, lev)
 
         partlist = s.mkPartlist (vids, partAttr, lev + 1)
         addElem (score, partlist, lev + 1)
@@ -1807,13 +1815,14 @@ def xml2mxl (pad, fnm, data):   # write xml data to compressed .mxl file
     f.close ()
     info ('%s written' % outfile, warn=0)
 
-def convert (pad, fnm, abc_string, mxl, rOpt):
+def convert (pad, fnm, abc_string, mxl, rOpt, tOpt):
     # these globals should be initialised (as in the __main__ secion) before calling convert
     global mxm                                          # optimisation 1: keep instance of MusicXml
     global abc_header, abc_voice, abc_scoredef          # optimisation 2: keep computed grammars
     score = mxm.parse (abc_string, rOpt)
     xmldoc = fixDoctype (score)
     ipad, ifnm = os.path.split (fnm)                    # base name of input path is
+    if tOpt: ifnm = mxm.title.replace ('\n','_').replace (',','_').replace ("'",'_')
     if pad:
         if not mxl or mxl in ['a', 'add']:
             outfnm = os.path.join (pad, ifnm + '.xml')  # joined with path from -o option
@@ -1838,12 +1847,13 @@ if __name__ == '__main__':
     global abc_header, abc_voice, abc_scoredef  # keep computed grammars
     mxm = MusicXml ()
 
-    parser = OptionParser (usage='%prog [-h] [-r] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] <file1> [<file2> ...]', version='version %d' % VERSION)
+    parser = OptionParser (usage='%prog [-h] [-r] [-t] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] <file1> [<file2> ...]', version='version %d' % VERSION)
     parser.add_option ("-o", action="store", help="store xml files in DIR", default='', metavar='DIR')
     parser.add_option ("-m", action="store", help="skip SKIP (0) tunes, then read at most NUM (1) tunes", nargs=2, type='int', default=(0,1), metavar='SKIP NUM')
     parser.add_option ("-p", action="store", help="pageformat PFMT (mm) = scale (0.75), pageheight (297), pagewidth (210), leftmargin (18), rightmargin (18), topmargin (10), botmargin (10)", default='', metavar='PFMT')
     parser.add_option ("-z", "--mxl", dest="mxl", help="store as compressed mxl, MODE = a(dd) or r(eplace)", default='', metavar='MODE')
     parser.add_option ("-r", action="store_true", help="show whole measure rests in merged staffs", default=False)
+    parser.add_option ("-t", action="store_true", help="use tune title as file name", default=False)
     options, args = parser.parse_args ()
     if len (args) == 0: parser.error ('no input file given')
     pad = options.o
@@ -1888,7 +1898,7 @@ if __name__ == '__main__':
             tune = preamble + 'X:' + tune       # restore preamble before each tune
             fnmNum = '%s%02d' % (fnm, itune + 1) if numtunes > 1 else fnm
             try:                                # convert string abctext -> file pad/fnmNum.xml
-                convert (pad, fnmNum, tune, options.mxl, options.r)
+                convert (pad, fnmNum, tune, options.mxl, options.r, options.t)
             except ParseException: pass         # output already printed
             except Exception as err: info ('an exception occurred.\n%s' % err)
     info ('done in %.2f secs' % (time.time () - t_start))
