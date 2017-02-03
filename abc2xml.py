@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 70
+VERSION = 71
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -725,7 +725,9 @@ class MusicXml:
              'P':'uppermordent','S':'segno','T':'trill','u':'upbow','v':'downbow'}
     pageFmtDef = [0.75,297,210,18,18,10,10] # the abcm2ps page formatting defaults for A4
     metaTab = {'O':'origin', 'A':'area', 'Z':'transcription', 'N':'notes', 'G':'group', 'H':'history', 'R':'rhythm',
-                 'B':'book', 'D':'discography', 'F':'fileurl', 'S':'source'}
+                'B':'book', 'D':'discography', 'F':'fileurl', 'S':'source'}
+    metaMap = {'C':'composer'}  # mapping of composer is fixed
+    metaTypes = {'composer':1,'lyricist':1,'poet':1,'arranger':1,'translator':1} # valid MusicXML meta data types
 
     def __init__ (s):
         s.pageFmtCmd = []   # set by command line option -p
@@ -1609,12 +1611,7 @@ class MusicXml:
         elif type == 'K':
             attrmap[type] = value
         elif type == 'T':
-            if s.title: s.title = s.title + '\n' + value
-            else:       s.title = value
-        elif type == 'C':
-            s.creator ['composer'] = s.creator.get ('composer', '') + value
-        elif type == 'Z':
-            s.creator ['lyricist'] = s.creator.get ('lyricist', '') + value
+            s.title = s.title + '\n' + value if s.title else value
         elif type == 'U':
             sym = fld.t[2].strip ('!+')
             s.usrSyms [value] = sym
@@ -1622,22 +1619,27 @@ class MusicXml:
             s.doField_I (type, value, lambda x,y,z:0, lambda x:0)
         elif type == 'Q':
             attrmap[type] = value
-        elif type in s.metaTab: s.metadata [s.metaTab [type]] = value
+        elif type in 'CRZNOAGHBDFS':
+            type = s.metaMap.get (type, type)   # respect the (user defined --meta) mapping of various ABC fields to XML meta data types
+            c = s.metadata.get (type, '')
+            s.metadata [type] = c + '\n' + value if c else value    # concatenate multiple info fields with new line as separator
         else:
             info ('skipped header: %s' % fld)
 
     def mkIdentification (s, score, lev):
         if s.title:
-            addElemT (score, 'movement-title', s.title, lev + 1)
-            #~ w = E.Element ('work')
-            #~ addElem (score, w, lev + 1)
-            #~ addElemT (w, 'work-title', s.title, lev + 2)
+            xs = s.title.split ('\n')   # the first T: line goes to work-title
+            ys = '\n'.join (xs [1:])    # place subsequent T: lines into work-number
+            w = E.Element ('work')
+            addElem (score, w, lev + 1)
+            if ys: addElemT (w, 'work-number', ys, lev + 2)
+            addElemT (w, 'work-title', xs[0], lev + 2)
         ident = E.Element ('identification')
         addElem (score, ident, lev + 1)
-        if s.creator:
-            for ctype, cname in s.creator.items ():
-                c = E.Element ('creator', type=ctype)
-                c.text = cname
+        for mtype, mval in s.metadata.items ():
+            if mtype in s.metaTypes:    # all metaTypes are MusicXML creator types
+                c = E.Element ('creator', type=mtype)
+                c.text = mval
                 addElem (ident, c, lev + 2)
         encoding = E.Element ('encoding')
         addElem (ident, encoding, lev + 2)
@@ -1677,15 +1679,15 @@ class MusicXml:
         addElemT (margins, 'bottom-margin', '%g' % (b * scale), lev + 3)
 
     def addMeta (s, parent, lev):
-        if not s.metadata: return
         misc = E.Element ('miscellaneous')
         mf = 0
-        for ctype, ctext in s.metadata.items ():
-            if ctype == 'source':
-                addElemT (parent, 'source', ctext, lev)
+        for mtype, mval in sorted (s.metadata.items ()):
+            if mtype == 'S':
+                addElemT (parent, 'source', mval, lev)
+            elif mtype in s.metaTypes: continue  # mapped meta data has already been output (in creator elements)
             else:
-                mf = E.Element ('miscellaneous-field', name=ctype)
-                mf.text = ctext
+                mf = E.Element ('miscellaneous-field', name=s.metaTab [mtype])
+                mf.text = mval
                 addElem (misc, mf, lev + 1)
         if mf != 0: addElem (parent, misc, lev)
 
@@ -1822,7 +1824,7 @@ def convert (pad, fnm, abc_string, mxl, rOpt, tOpt):
     score = mxm.parse (abc_string, rOpt)
     xmldoc = fixDoctype (score)
     ipad, ifnm = os.path.split (fnm)                    # base name of input path is
-    if tOpt: ifnm = mxm.title.replace ('\n','_').replace (',','_').replace ("'",'_')
+    if tOpt: ifnm = mxm.title.split ('\n')[0].replace (',','_').replace ("'",'_')
     if pad:
         if not mxl or mxl in ['a', 'add']:
             outfnm = os.path.join (pad, ifnm + '.xml')  # joined with path from -o option
@@ -1847,13 +1849,14 @@ if __name__ == '__main__':
     global abc_header, abc_voice, abc_scoredef  # keep computed grammars
     mxm = MusicXml ()
 
-    parser = OptionParser (usage='%prog [-h] [-r] [-t] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] <file1> [<file2> ...]', version='version %d' % VERSION)
+    parser = OptionParser (usage='%prog [-h] [-r] [-t] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] [--meta MAP] <file1> [<file2> ...]', version='version %d' % VERSION)
     parser.add_option ("-o", action="store", help="store xml files in DIR", default='', metavar='DIR')
     parser.add_option ("-m", action="store", help="skip SKIP (0) tunes, then read at most NUM (1) tunes", nargs=2, type='int', default=(0,1), metavar='SKIP NUM')
     parser.add_option ("-p", action="store", help="pageformat PFMT (mm) = scale (0.75), pageheight (297), pagewidth (210), leftmargin (18), rightmargin (18), topmargin (10), botmargin (10)", default='', metavar='PFMT')
     parser.add_option ("-z", "--mxl", dest="mxl", help="store as compressed mxl, MODE = a(dd) or r(eplace)", default='', metavar='MODE')
     parser.add_option ("-r", action="store_true", help="show whole measure rests in merged staffs", default=False)
     parser.add_option ("-t", action="store_true", help="use tune title as file name", default=False)
+    parser.add_option ("--meta", action="store", help="map infofields to XML metadata, MAP = R:poet,Z:lyricist,N:...", default='', metavar='MAP')
     options, args = parser.parse_args ()
     if len (args) == 0: parser.error ('no input file given')
     pad = options.o
@@ -1867,6 +1870,13 @@ if __name__ == '__main__':
             mxm.pageFmtCmd = map (float, options.p.split (','))
             if len (mxm.pageFmtCmd) != 7: raise ValueError ('-p needs 7 values')
         except Exception as err: parser.error (err)
+    for x in options.meta.split (','):
+        if not x: continue
+        try: field, tag = x.split (':')
+        except: parser.error ('--meta: %s cannot be split on colon' % x)
+        if field not in 'OAZNGHRBDFS': parser.error ('--meta: field %s is no valid ABC field' % field)
+        if tag not in mxm.metaTypes: parser.error ('--meta: tag %s is no valid XML creator type' % tag)
+        mxm.metaMap [field] = tag
 
     abc_header, abc_voice, abc_scoredef = abc_grammar ()    # compute grammar only once per file set
     fnmext_list = []
