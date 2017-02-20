@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 71
+VERSION = 72
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -122,7 +122,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     long_decoration = Combine (oneOf ('! +') + CharsNotIn ('!+ \n') + oneOf ('! +'))
     staccato        = Literal ('.') + ~Literal ('|')    # avoid dotted barline
     pizzicato       = Literal ('!+!')   # special case: plus sign is old style deco marker
-    decoration      = staccato | userdef_symbol | long_decoration | slur_beg | pizzicato
+    decoration      = slur_beg | staccato | userdef_symbol | long_decoration | pizzicato
     decorations     = OneOrMore (decoration)
 
     tie = oneOf ('.- -')
@@ -520,7 +520,9 @@ def splitHeaderVoices (abctext):
     xs = re.split (r'(\[V:[^]]*\])', abctext)   # split on every V-field (V-fields included in split result list)
     if len (xs) == 1: raise ValueError ('bugs ...')
     else:
-        header += xs[0]     # xs[0] = text between K: and first V:, normally empty, but we put it in the header
+        pm = re.findall (r'\[P:.\]', xs[0])         # all P:-marks after K: but before first V:
+        if pm: xs[2] = ''.join (pm) + xs[2]         # prepend P:-marks to the text of the first voice
+        header += re.sub (r'\[P:.\]', '', xs[0])    # clear all P:-marks from text between K: and first V: and put text in the header
         i = 1
         while i < len (xs):             # xs = ['', V-field, voice abc, V-field, voice abc, ...]
             vce, abc = xs[i:i+2]
@@ -725,7 +727,7 @@ class MusicXml:
              'P':'uppermordent','S':'segno','T':'trill','u':'upbow','v':'downbow'}
     pageFmtDef = [0.75,297,210,18,18,10,10] # the abcm2ps page formatting defaults for A4
     metaTab = {'O':'origin', 'A':'area', 'Z':'transcription', 'N':'notes', 'G':'group', 'H':'history', 'R':'rhythm',
-                'B':'book', 'D':'discography', 'F':'fileurl', 'S':'source'}
+                'B':'book', 'D':'discography', 'F':'fileurl', 'S':'source', 'P':'partmap'}
     metaMap = {'C':'composer'}  # mapping of composer is fixed
     metaTypes = {'composer':1,'lyricist':1,'poet':1,'arranger':1,'translator':1} # valid MusicXML meta data types
 
@@ -736,7 +738,7 @@ class MusicXml:
         s.divisions = 120   # xml duration of 1/4 note
         s.ties = {}         # {abc pitch tuple -> alteration} for all open ties
         s.slurstack = []    # stack of open slur numbers
-        s.slurbeg = 0       # number of slurs to start (when slurs are detected at element-level)
+        s.slurbeg = []      # type of slurs to start (when slurs are detected at element-level)
         s.tmnum = 0         # time modification, numerator
         s.tmden = 0         # time modification, denominator
         s.ntup = 0          # number of tuplet notes remaining
@@ -968,11 +970,12 @@ class MusicXml:
         if tstart:              # start a tie
             s.ties[ptup] = (alter, nots, s.overlayVnum) # remember pitch tuple to stop tie and apply same alteration
             tie = E.Element ('tied', type='start')
+            if tstart.t[0] == '.-': tie.set ('line-type', 'dotted')
             addElem (nots, tie, lev + 1)
         if decos:               # look for slurs and decorations
             arts = []           # collect articulations
             for d in decos:     # do all slurs and decos
-                if d == '(': s.slurbeg += 1; continue # slurs made in while loop at the end
+                if d == '(' or d == '.(': s.slurbeg.append (d); continue # slurs made in while loop at the end
                 elif d == 'fermata' or d == 'H':
                     ntn = E.Element ('fermata', type='upright')
                 elif d == 'arpeggio':
@@ -989,17 +992,18 @@ class MusicXml:
             if arts:        # do only note articulations and collect staff annotations in xmldecos
                 rest = s.doArticulations (nots, arts, lev + 1)
                 if rest: info ('unhandled note decorations: %s' % rest)
-        if slurs:               # these are only slur endings
+        if slurs:           # these are only slur endings
             for d in slurs.t:           # slurs to be closed on this note
                 if not s.slurstack: break    # no more open old slurs
                 slurnum = s.slurstack.pop ()
                 slur = E.Element ('slur', number='%d' % slurnum, type='stop')
                 addElem (nots, slur, lev + 1)
-        while s.slurbeg > 0:    # create slurs beginning on this note
-            s.slurbeg -= 1
+        while s.slurbeg:    # create slurs beginning on this note
+            stp = s.slurbeg.pop (0)
             slurnum = len (s.slurstack) + 1
             s.slurstack.append (slurnum)
             ntn = E.Element ('slur', number='%d' % slurnum, type='start')
+            if stp == '.(': ntn.set ('line-type', 'dotted')
             addElem (nots, ntn, lev + 1)            
         if nots.getchildren() != []:    # only add notations if not empty
             addElem (nt, nots, lev)
@@ -1091,7 +1095,7 @@ class MusicXml:
                 dir = addDirection (maat, words, lev, gstaff, placement='above')
                 sound = E.Element ('sound'); sound.set (attr, val)
                 addElem (dir, sound, lev + 1)
-            elif d == '(': s.slurbeg += 1   # start slur on next note
+            elif d == '(' or d == '.(': s.slurbeg.append (d)   # start slur on next note
             elif d in ['/-','//-','///-']:  # duplet tremolo sequence
                 s.tmnum, s.tmden, s.ntup, s.trem, s.intrem = 2, 1, 2, len (d) - 1, 1
             elif d in ['/','//','///']: s.trem = - len (d)  # single note tremolo
@@ -1243,6 +1247,12 @@ class MusicXml:
                 s.doField_I (ftype, field, instDir, addTrans)
             elif ftype == 'Q':
                 s.doTempo (maat, field, lev)
+            elif ftype == 'P':  # ad hoc translation of P: into a staff text direction
+                words = E.Element ('words')
+                words.set ('font-weight', 'bold')
+                words.text = field
+                gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
+                addDirection (maat, words, lev, gstaff, placement='above')
             elif ftype in 'TCOAZNGHRBDFSU':
                 info ('**illegal header field in body: %s, content: %s' % (ftype, field))
             else:
@@ -1266,15 +1276,18 @@ class MusicXml:
             elems.append ((words, []))
         if t:
             try:
-                if t.group (4): num, den, upm = 1, s.unitLcur[1] , float (t.group (4))
+                if t.group (4): num, den, upm = 1, s.unitLcur[1] , float (t.group (4))  # old syntax Q:120
                 else:           num, den, upm = int (t.group (1)), int (t.group (2)), float (t.group (3))
             except: info ('conversion error: %s' % field); return
+            num, den = simplify (num, den);
+            dotted, den_not = (1, den / 2) if num == 3 else (0, den)
             metro = E.Element ('metronome')
-            u = E.Element ('beat-unit'); u.text = s.typeMap.get (4 * den, 'quarter')
+            u = E.Element ('beat-unit'); u.text = s.typeMap.get (4 * den_not, 'quarter')
             pm = E.Element ('per-minute'); pm.text = '%.2f' % upm
-            elems.append ((metro, [u, pm]))
+            subelms = [u, E.Element ('beat-unit-dot'), pm] if dotted else [u, pm]
+            elems.append ((metro, subelms))
         dir = addDirection (maat, elems, lev, gstaff, [], placement='above')
-        if num != 1: info ('in Q: numerator > 1 in %d/%d not supported' % (num, den))
+        if num != 1 and num != 3: info ('in Q: numerator in %d/%d not supported' % (num, den))
         qpm = 4. * num * upm / den
         sound = E.Element ('sound'); sound.set ('tempo', '%.2f' % qpm)
         addElem (dir, sound, lev + 1)
@@ -1619,7 +1632,7 @@ class MusicXml:
             s.doField_I (type, value, lambda x,y,z:0, lambda x:0)
         elif type == 'Q':
             attrmap[type] = value
-        elif type in 'CRZNOAGHBDFS':
+        elif type in 'CRZNOAGHBDFSP':           # part maps are treated as meta data
             type = s.metaMap.get (type, type)   # respect the (user defined --meta) mapping of various ABC fields to XML meta data types
             c = s.metadata.get (type, '')
             s.metadata [type] = c + '\n' + value if c else value    # concatenate multiple info fields with new line as separator
@@ -1874,7 +1887,7 @@ if __name__ == '__main__':
         if not x: continue
         try: field, tag = x.split (':')
         except: parser.error ('--meta: %s cannot be split on colon' % x)
-        if field not in 'OAZNGHRBDFS': parser.error ('--meta: field %s is no valid ABC field' % field)
+        if field not in 'OAZNGHRBDFSP': parser.error ('--meta: field %s is no valid ABC field' % field)
         if tag not in mxm.metaTypes: parser.error ('--meta: tag %s is no valid XML creator type' % tag)
         mxm.metaMap [field] = tag
 
