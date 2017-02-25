@@ -3,7 +3,7 @@
 '''
 Copyright (C) 2012: Willem G. Vree
 Contributions: Nils Liberg, Nicolas Froment, Norman Schmidt, Reinier Maliepaard, Martin Tarenskeen,
-               Paul Villiger, Alexander Scheutzow
+               Paul Villiger, Alexander Scheutzow, Herbert Schneider
 
 This program is free software; you can redistribute it and/or modify it under the terms of the
 GNU General Public License as published by the Free Software Foundation; either version 2 of
@@ -116,7 +116,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     basenote = oneOf ('C D E F G A B c d e f g a b y')  # includes spacer for parse efficiency
     accidental = oneOf ('^^ __ ^ _ =')
     rest_sym  = oneOf ('x X z Z')
-    slur_beg = oneOf ('( .(') + ~Word (nums)    # no tuplet_start
+    slur_beg = oneOf ("( (, (' .( .(, .('") + ~Word (nums)    # no tuplet_start
     slur_ends = OneOrMore (oneOf (') .)'))
 
     long_decoration = Combine (oneOf ('! +') + CharsNotIn ('!+ \n') + oneOf ('! +'))
@@ -973,9 +973,10 @@ class MusicXml:
             if tstart.t[0] == '.-': tie.set ('line-type', 'dotted')
             addElem (nots, tie, lev + 1)
         if decos:               # look for slurs and decorations
+            slurMap = { '(':1, '.(':1, '(,':1, "('":1, '.(,':1, ".('":1 }
             arts = []           # collect articulations
             for d in decos:     # do all slurs and decos
-                if d == '(' or d == '.(': s.slurbeg.append (d); continue # slurs made in while loop at the end
+                if d in slurMap: s.slurbeg.append (d); continue # slurs made in while loop at the end
                 elif d == 'fermata' or d == 'H':
                     ntn = E.Element ('fermata', type='upright')
                 elif d == 'arpeggio':
@@ -1003,7 +1004,9 @@ class MusicXml:
             slurnum = len (s.slurstack) + 1
             s.slurstack.append (slurnum)
             ntn = E.Element ('slur', number='%d' % slurnum, type='start')
-            if stp == '.(': ntn.set ('line-type', 'dotted')
+            if '.' in stp: ntn.set ('line-type', 'dotted')
+            if ',' in stp: ntn.set ('placement', 'below')
+            if "'" in stp: ntn.set ('placement', 'above')
             addElem (nots, ntn, lev + 1)            
         if nots.getchildren() != []:    # only add notations if not empty
             addElem (nt, nots, lev)
@@ -1248,7 +1251,7 @@ class MusicXml:
             elif ftype == 'Q':
                 s.doTempo (maat, field, lev)
             elif ftype == 'P':  # ad hoc translation of P: into a staff text direction
-                words = E.Element ('words')
+                words = E.Element ('rehearsal')
                 words.set ('font-weight', 'bold')
                 words.text = field
                 gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
