@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 72
+VERSION = 73
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -1707,14 +1707,25 @@ class MusicXml:
                 addElem (misc, mf, lev + 1)
         if mf != 0: addElem (parent, misc, lev)
 
-    def parse (s, abc_string, rOpt=False):
+    def parse (s, abc_string, rOpt=False, bOpt=False):
         abctext = abc_string.replace ('[I:staff ','[I:staff')  # avoid false beam breaks
         s.reset ()
         header, voices = splitHeaderVoices (abctext)
         ps = []
         try:
             hs = abc_header.parseString (header) if header else ''
+            lbrk_insert = bOpt; xs = []
+            for h in hs:    # preprocess header and remove line break I-fields
+                if h.name == 'field' and h.t [0] == 'I' and bOpt:
+                    if re.search (r'linebreak\s*[!$]|(none)', h.t [1]): lbrk_insert = 0; continue
+                    if re.search (r'continueall\s*1', h.t [1]): lbrk_insert = 0; continue
+                xs.append (h)
+            hs = xs
             for id, voice in voices:
+                if lbrk_insert:                                 # insert linebreak at EOL
+                    r1 = re.compile (r'\[[wA-Z]:[^]]*\]')       # inline field
+                    has_abc = lambda x: r1.sub ('', x).strip () # empty if line only contains inline fields
+                    voice = '\n'.join ([balk.rstrip ('$!') + '$' if has_abc (balk) else balk for balk in voice.splitlines ()])
                 prevLeftBar = None      # previous voice ended with a left-bar symbol (double repeat)
                 vce = abc_voice.parseString (voice).asList ()
                 lyr_notes = []          # remember notes between lyric blocks
@@ -1833,14 +1844,14 @@ def xml2mxl (pad, fnm, data):   # write xml data to compressed .mxl file
     f.close ()
     info ('%s written' % outfile, warn=0)
 
-def convert (pad, fnm, abc_string, mxl, rOpt, tOpt):
+def convert (pad, fnm, abc_string, mxl, rOpt=False, tOpt=False, bOpt=False):
     # these globals should be initialised (as in the __main__ secion) before calling convert
     global mxm                                          # optimisation 1: keep instance of MusicXml
     global abc_header, abc_voice, abc_scoredef          # optimisation 2: keep computed grammars
-    score = mxm.parse (abc_string, rOpt)
+    score = mxm.parse (abc_string, rOpt, bOpt)
     xmldoc = fixDoctype (score)
     ipad, ifnm = os.path.split (fnm)                    # base name of input path is
-    if tOpt: ifnm = mxm.title.split ('\n')[0].replace (',','_').replace ("'",'_')
+    if tOpt: ifnm = mxm.title.split ('\n')[0].replace (',','_').replace ("'",'_').replace ('?','_')
     if pad:
         if not mxl or mxl in ['a', 'add']:
             outfnm = os.path.join (pad, ifnm + '.xml')  # joined with path from -o option
@@ -1865,13 +1876,14 @@ if __name__ == '__main__':
     global abc_header, abc_voice, abc_scoredef  # keep computed grammars
     mxm = MusicXml ()
 
-    parser = OptionParser (usage='%prog [-h] [-r] [-t] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] [--meta MAP] <file1> [<file2> ...]', version='version %d' % VERSION)
+    parser = OptionParser (usage='%prog [-h] [-r] [-t] [-b] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] [--meta MAP] <file1> [<file2> ...]', version='version %d' % VERSION)
     parser.add_option ("-o", action="store", help="store xml files in DIR", default='', metavar='DIR')
     parser.add_option ("-m", action="store", help="skip SKIP (0) tunes, then read at most NUM (1) tunes", nargs=2, type='int', default=(0,1), metavar='SKIP NUM')
     parser.add_option ("-p", action="store", help="pageformat PFMT (mm) = scale (0.75), pageheight (297), pagewidth (210), leftmargin (18), rightmargin (18), topmargin (10), botmargin (10)", default='', metavar='PFMT')
     parser.add_option ("-z", "--mxl", dest="mxl", help="store as compressed mxl, MODE = a(dd) or r(eplace)", default='', metavar='MODE')
     parser.add_option ("-r", action="store_true", help="show whole measure rests in merged staffs", default=False)
     parser.add_option ("-t", action="store_true", help="use tune title as file name", default=False)
+    parser.add_option ("-b", action="store_true", help="line break at EOL", default=False)
     parser.add_option ("--meta", action="store", help="map infofields to XML metadata, MAP = R:poet,Z:lyricist,N:...", default='', metavar='MAP')
     options, args = parser.parse_args ()
     if len (args) == 0: parser.error ('no input file given')
@@ -1924,7 +1936,7 @@ if __name__ == '__main__':
             tune = preamble + 'X:' + tune       # restore preamble before each tune
             fnmNum = '%s%02d' % (fnm, itune + 1) if numtunes > 1 else fnm
             try:                                # convert string abctext -> file pad/fnmNum.xml
-                convert (pad, fnmNum, tune, options.mxl, options.r, options.t)
+                convert (pad, fnmNum, tune, options.mxl, options.r, options.t, options.b)
             except ParseException: pass         # output already printed
             except Exception as err: info ('an exception occurred.\n%s' % err)
     info ('done in %.2f secs' % (time.time () - t_start))
