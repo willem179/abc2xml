@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 73
+VERSION = 74
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -457,61 +457,63 @@ def fixSlurs (x):   # repair slurs when after broken sign or grace-close
     return slur_move.sub (r'\2\1', x)
 
 def splitHeaderVoices (abctext):
+    escField = lambda x: '[' + x.replace (']',r'%5d') + ']' # hope nobody uses %5d in a field
     r1 = re.compile (r'%.*$')           # comments
-    r2 = re.compile (r'^[A-Zw]:.*$')    # information field, including lyrics
+    r2 = re.compile (r'^([A-Zw]:.*$)|\[[A-Zw]:[^]]*]$')     # information field, including lyrics
     r3 = re.compile (r'^%%(?=[^%])')    # directive: ^%% folowed by not a %
-    xs, nx = [], 0
+    xs, nx, mcont = [], 0, 0
+    mln = fln = ''                      # music line, field line
     for x in abctext.splitlines ():
         x = x.strip ()
-        if not x and nx == 1: break     # end of tune
+        if not x and nx == 1: break     # end of tune (empty line)
+        if x.startswith ('X:'):
+            if nx == 1: break           # second tune starts without an empty line !!
+            nx = 1                      # start first tune
         x = r3.sub ('I:', x)            # replace %% -> I:
         x2 = r1.sub ('', x)             # remove comment
         while x2.endswith ('*') and not (x2.startswith ('w:') or 'percmap' in x2):
             x2 = x2[:-1]                # remove old syntax for right adjusting
         if not x2: continue             # empty line
         if x2[:2] == 'W:': continue     # skip W: lyrics
-        if x2[:2] == 'w:' and xs[-1][-1] ==  '\\':
-            xs[-1] = xs[-1][:-1]        # ignore line continuation before lyrics line
-        ro = r2.match (x2)
+        if x2[:2] == '+:':              # field continuation
+            fln += x2[2:]
+            continue
+        ro = r2.match (x2)              # single field on a line
         if ro:                          # field -> inline_field, escape all ']'
-            if x2[-1] == '\\': x2 = x2[:-1] # ignore continuation after field line
-            x2 = '[' + x2.replace (']',r'%5d') + ']'    # hope nobody uses %5d in a field
-        if x2[:2] == '+:':              # new style continuation
-            xs[-1] += x2[2:]
-        elif xs and xs[-1][-1] ==  '\\':  # old style continuation
-            xs[-1] = xs[-1][:-1] + x2
-        else:                           # skip lines (except I:) until first X:
-            if x.startswith ('X:'):
-                if nx == 1: break       # second tune starts without an empty line !!
-                nx = 1                  # start of first tune
-            if nx == 1 or x.startswith ('I:'):
-                xs.append (x2)
-    if xs and xs[-1][-1] == '\\':       # nothing left to continue with, remove last continuation
-        xs[-1] = xs[-1][:-1]
+            if fln: mln += escField (fln)
+            if x2.startswith ('['): x2 = x2.strip ('[]')
+            fln = x2.rstrip ('\\')      # remove continuation from field and inline brackets
+            continue
+        if nx == 1:                     # x2 is a new music line
+            if fln:
+                mln +=  escField (fln)
+                fln = ''
+            if mcont:
+                mcont = x2 [-1] == '\\' 
+                mln += x2 [:-1] if mcont else x2
+            else:
+                if mln: xs.append (mln); mln = ''
+                mcont = x2 [-1] == '\\'
+                mln = x2 [:-1] if mcont else x2
+            if not mcont: xs.append (mln); mln = ''
+    if fln: mln += escField (fln)
+    if mln: xs.append (mln)
 
-    r1 = re.compile (r'\[[A-Z]:[^]]*\]') # inline field
-    r2 = re.compile (r'\[K:')           # start of K: field
-    r3 = re.compile (r'\[V:|\[I:MIDI')  # start of V: field or midi field
-    fields, voices, b = [], [], 0
-    for i, x in enumerate (xs):
-        n = len (r1.sub ('', x))        # remove all inline fields
-        if n > 0: b = 1; break          # real abc present -> end of header
-        if r2.search (x):               # start of K: field
-            fields.append (x)
-            i += 1; b = 1
-            break                       # first K: field -> end of header
-        if r3.search (x):               # start of V: field
-            voices.append (x)
-        else:
-            fields.append (x)
-    if b: voices += xs[i:]
-    else: voices += []                  # tune has only header fields
-    header =  '\n'.join (fields)
-    abctext = '\n'.join (voices)
+    hs = re.split (r'(\[K:[^]]*\])', xs [0])   # look for end of header K:
+    if len (hs) == 1: header = hs[0]; xs [0] = ''               # no K: present
+    else: header = hs [0] + hs [1]; xs [0] = ''.join (hs[2:])   # h[1] is the first K:
+    abctext = '\n'.join (xs)                    # the rest is body text
+    hfs, vfs = [], []
+    for x in header[1:-1].split (']['):
+        if x[0] == 'V': vfs.append (x)          # filter voice- and midi-definitions
+        elif x[:6] == 'I:MIDI': vfs.append (x)  # from the header to vfs
+        else: hfs.append (x)                    # all other fields stay in header
+    header = '[' + ']['.join (hfs) + ']'        # restore the header
+    abctext = ('[' + ']['.join (vfs) + ']' if vfs else '') + abctext    # prepend voice/midi from header before abctext
 
     xs = abctext.split ('[V:')
     if len (xs) == 1: abctext = '[V:1]' + abctext # abc has no voice defs at all
-    elif r1.sub ('', xs[0]).strip ():   # remove inline fields from starting text, if any
+    elif re.sub (r'\[[A-Z]:[^]]*\]', '', xs[0]).strip ():   # remove inline fields from starting text, if any
         abctext = '[V:1]' + abctext     # abc with voices has no V: at start
 
     r1 = re.compile (r'\[V:\s*(\S*)[ \]]') # get voice id from V: field (skip spaces betwee V: and ID)
@@ -1366,7 +1368,7 @@ class MusicXml:
                 addElem (maat, note, lev + 1)
             elif x.name == 'lbar':
                 bar = x.t[0]
-                if bar == '|': pass # skip redundant bar
+                if bar == '|' or bar == '[|': pass # skip redundant bar
                 elif ':' in bar:    # forward repeat
                     volta = x.t[1] if len (x.t) == 2  else ''
                     s.mkBarline (maat, 'left', lev + 1, style='heavy-light', dir='forward', ending=volta)
@@ -1713,14 +1715,8 @@ class MusicXml:
         header, voices = splitHeaderVoices (abctext)
         ps = []
         try:
+            lbrk_insert = 0 if re.search (r'I:linebreak\s*([!$]|none)|I:continueall\s*(1|true)', header) else bOpt
             hs = abc_header.parseString (header) if header else ''
-            lbrk_insert = bOpt; xs = []
-            for h in hs:    # preprocess header and remove line break I-fields
-                if h.name == 'field' and h.t [0] == 'I' and bOpt:
-                    if re.search (r'linebreak\s*[!$]|(none)', h.t [1]): lbrk_insert = 0; continue
-                    if re.search (r'continueall\s*1', h.t [1]): lbrk_insert = 0; continue
-                xs.append (h)
-            hs = xs
             for id, voice in voices:
                 if lbrk_insert:                                 # insert linebreak at EOL
                     r1 = re.compile (r'\[[wA-Z]:[^]]*\]')       # inline field
