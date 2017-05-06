@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 74
+VERSION = 75
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -474,7 +474,12 @@ def splitHeaderVoices (abctext):
         while x2.endswith ('*') and not (x2.startswith ('w:') or 'percmap' in x2):
             x2 = x2[:-1]                # remove old syntax for right adjusting
         if not x2: continue             # empty line
-        if x2[:2] == 'W:': continue     # skip W: lyrics
+        if x2[:2] == 'W:':
+            field = x2 [2:].strip ()
+            ftype = mxm.metaMap.get ('W', 'W')  # respect the (user defined --meta) mapping of various ABC fields to XML meta data types
+            c = mxm.metadata.get (ftype, '')
+            mxm.metadata [ftype] = c + '\n' + field if c else field   # concatenate multiple info fields with new line as separator
+            continue                    # skip W: lyrics
         if x2[:2] == '+:':              # field continuation
             fln += x2[2:]
             continue
@@ -729,9 +734,9 @@ class MusicXml:
              'P':'uppermordent','S':'segno','T':'trill','u':'upbow','v':'downbow'}
     pageFmtDef = [0.75,297,210,18,18,10,10] # the abcm2ps page formatting defaults for A4
     metaTab = {'O':'origin', 'A':'area', 'Z':'transcription', 'N':'notes', 'G':'group', 'H':'history', 'R':'rhythm',
-                'B':'book', 'D':'discography', 'F':'fileurl', 'S':'source', 'P':'partmap'}
+                'B':'book', 'D':'discography', 'F':'fileurl', 'S':'source', 'P':'partmap', 'W':'lyrics'}
     metaMap = {'C':'composer'}  # mapping of composer is fixed
-    metaTypes = {'composer':1,'lyricist':1,'poet':1,'arranger':1,'translator':1} # valid MusicXML meta data types
+    metaTypes = {'composer':1,'lyricist':1,'poet':1,'arranger':1,'translator':1, 'rights':1} # valid MusicXML meta data types
 
     def __init__ (s):
         s.pageFmtCmd = []   # set by command line option -p
@@ -1655,10 +1660,12 @@ class MusicXml:
         ident = E.Element ('identification')
         addElem (score, ident, lev + 1)
         for mtype, mval in s.metadata.items ():
-            if mtype in s.metaTypes:    # all metaTypes are MusicXML creator types
+            if mtype in s.metaTypes and mtype != 'rights':    # all metaTypes are MusicXML creator types
                 c = E.Element ('creator', type=mtype)
                 c.text = mval
                 addElem (ident, c, lev + 2)
+        if 'rights' in s.metadata:
+            c = addElemT (ident, 'rights', s.metadata ['rights'], lev + 2)
         encoding = E.Element ('encoding')
         addElem (ident, encoding, lev + 2)
         encoder = E.Element ('encoder')
@@ -1765,10 +1772,6 @@ class MusicXml:
                 info ('Syntax error at column %d' % err.col, warn=0)
             raise
 
-        s.unitL = (1, 8)
-        s.title = ''
-        s.creator = {}  # {creator type -> name string}
-        s.metadata = {} # {metadata type -> string}
         score = E.Element ('score-partwise')
         attrmap = {'Div': str (s.divisions), 'K':'C treble', 'M':'4/4'}
         for res in hs:
@@ -1898,7 +1901,7 @@ if __name__ == '__main__':
         if not x: continue
         try: field, tag = x.split (':')
         except: parser.error ('--meta: %s cannot be split on colon' % x)
-        if field not in 'OAZNGHRBDFSP': parser.error ('--meta: field %s is no valid ABC field' % field)
+        if field not in 'OAZNGHRBDFSPW': parser.error ('--meta: field %s is no valid ABC field' % field)
         if tag not in mxm.metaTypes: parser.error ('--meta: tag %s is no valid XML creator type' % tag)
         mxm.metaMap [field] = tag
 
