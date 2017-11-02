@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 75
+VERSION = 76
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -151,7 +151,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     seventh          = oneOf ('7 ma7 Maj7 M7 maj7 mi7 m7 dim7 o7 -7 aug7 +7 m7b5 mi7b5')
     sixth            = oneOf ('6 ma6 M6 m6 mi6')
     ninth            = oneOf ('9 ma9 M9 maj9 Maj9 mi9 m9')
-    elevn            = oneOf ('11 ma11 M11 maj11 Maj11 mi m11')
+    elevn            = oneOf ('11 ma11 M11 maj11 Maj11 mi11 m11')
     suspended        = oneOf ('sus sus2 sus4')
     chord_degree     = Combine (Optional (chord_accidental) + oneOf ('2 4 5 6 7 9 11 13'))
     chord_kind       = Optional (seventh | sixth | ninth | elevn | triad, '_') + Optional (suspended)
@@ -1293,7 +1293,7 @@ class MusicXml:
             dotted, den_not = (1, den / 2) if num == 3 else (0, den)
             metro = E.Element ('metronome')
             u = E.Element ('beat-unit'); u.text = s.typeMap.get (4 * den_not, 'quarter')
-            pm = E.Element ('per-minute'); pm.text = '%.2f' % upm
+            pm = E.Element ('per-minute'); pm.text = ('%.2f' % upm).rstrip ('0').rstrip ('.')
             subelms = [u, E.Element ('beat-unit-dot'), pm] if dotted else [u, pm]
             elems.append ((metro, subelms))
         dir = addDirection (maat, elems, lev, gstaff, [], placement='above')
