@@ -487,7 +487,7 @@ def splitHeaderVoices (abctext):
         if ro:                          # field -> inline_field, escape all ']'
             if fcont:
                 fcont = x2 [-1] == '\\'
-                fln += x2.rstrip ('\\').lstrip ('w:') # add continuation
+                fln += re.sub (r'^.:([^\\]*)\\*$', r'\1', x2) # add continuation, remove .: and \
                 continue
             if fln: mln += escField (fln)
             if x2.startswith ('['): x2 = x2.strip ('[]')
