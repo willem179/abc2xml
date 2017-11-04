@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 76
+VERSION = 77
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -461,7 +461,7 @@ def splitHeaderVoices (abctext):
     r1 = re.compile (r'%.*$')           # comments
     r2 = re.compile (r'^([A-Zw]:.*$)|\[[A-Zw]:[^]]*]$')     # information field, including lyrics
     r3 = re.compile (r'^%%(?=[^%])')    # directive: ^%% folowed by not a %
-    xs, nx, mcont = [], 0, 0
+    xs, nx, mcont, fcont = [], 0, 0, 0
     mln = fln = ''                      # music line, field line
     for x in abctext.splitlines ():
         x = x.strip ()
@@ -471,7 +471,7 @@ def splitHeaderVoices (abctext):
             nx = 1                      # start first tune
         x = r3.sub ('I:', x)            # replace %% -> I:
         x2 = r1.sub ('', x)             # remove comment
-        while x2.endswith ('*') and not (x2.startswith ('w:') or 'percmap' in x2):
+        while x2.endswith ('*') and (not (x2.startswith ('w:') or x2.startswith ('+:') or 'percmap' in x2)):
             x2 = x2[:-1]                # remove old syntax for right adjusting
         if not x2: continue             # empty line
         if x2[:2] == 'W:':
@@ -485,21 +485,27 @@ def splitHeaderVoices (abctext):
             continue
         ro = r2.match (x2)              # single field on a line
         if ro:                          # field -> inline_field, escape all ']'
+            if fcont:
+                fcont = x2 [-1] == '\\'
+                fln += x2.rstrip ('\\').lstrip ('w:') # add continuation
+                continue
             if fln: mln += escField (fln)
             if x2.startswith ('['): x2 = x2.strip ('[]')
+            fcont = x2 [-1] == '\\'
             fln = x2.rstrip ('\\')      # remove continuation from field and inline brackets
             continue
         if nx == 1:                     # x2 is a new music line
+            fcont = 0                   # stop old style field continuations
             if fln:
                 mln +=  escField (fln)
                 fln = ''
             if mcont:
                 mcont = x2 [-1] == '\\' 
-                mln += x2 [:-1] if mcont else x2
+                mln += x2.rstrip ('\\')
             else:
                 if mln: xs.append (mln); mln = ''
                 mcont = x2 [-1] == '\\'
-                mln = x2 [:-1] if mcont else x2
+                mln = x2.rstrip ('\\')
             if not mcont: xs.append (mln); mln = ''
     if fln: mln += escField (fln)
     if mln: xs.append (mln)
