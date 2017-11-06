@@ -1375,6 +1375,7 @@ class MusicXml:
             s.linebrk = 0
         for it, x in enumerate (t):
             if x.name == 'note' or x.name == 'rest':
+                if x.dur.t[0] == 0: info ('note/rest with duration 0 was skipped in part %s, voice %s, measure %d' % (s.pid, s.vid, i)); continue;
                 note = s.mkNote (x, lev + 1)
                 addElem (maat, note, lev + 1)
             elif x.name == 'lbar':
