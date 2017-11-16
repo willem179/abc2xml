@@ -693,13 +693,13 @@ def stepTrans (step, soct, clef):   # [A-G] (1...8)
     if clef.startswith ('bass'):
         nm7 = 'C,D,E,F,G,A,B'.split (',')
         n = 14 + nm7.index (step) - 12  # two octaves extra to avoid negative numbers
-        step, soct = nm7 [n % 7], soct + n / 7 - 2  # subtract two octaves again
+        step, soct = nm7 [n % 7], soct + n // 7 - 2  # subtract two octaves again
     return step, soct
 
 def reduceMids (parts, vidsnew, midiInst):       # remove redundant instruments from a part
     for pid, part in zip (vidsnew, parts):
         mids, repls, has_perc = {}, {}, 0
-        for ipid, ivid, ch, prg in midiInst.values ():
+        for ipid, ivid, ch, prg in list (midiInst.values ()):
             if ipid != pid: continue                # only instruments from part pid
             if ch == '10': has_perc = 1; continue   # only consider non percussion instruments
             instId, inst = 'I%s-%s' % (ipid, ivid), (ch, prg)
@@ -1296,7 +1296,7 @@ class MusicXml:
                 else:           num, den, upm = int (t.group (1)), int (t.group (2)), float (t.group (3))
             except: info ('conversion error: %s' % field); return
             num, den = simplify (num, den);
-            dotted, den_not = (1, den / 2) if num == 3 else (0, den)
+            dotted, den_not = (1, den // 2) if num == 3 else (0, den)
             metro = E.Element ('metronome')
             u = E.Element ('beat-unit'); u.text = s.typeMap.get (4 * den_not, 'quarter')
             pm = E.Element ('per-minute'); pm.text = ('%.2f' % upm).rstrip ('0').rstrip ('.')
