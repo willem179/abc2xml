@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 78
+VERSION = 79
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -87,7 +87,8 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     skip_note   = oneOf ('* - ~')
     extend_note = Literal ('_')
     measure_end = Literal ('|')
-    syl_chars   = CharsNotIn ('*~-_| \t\n]')
+    syl_str     = CharsNotIn ('*~-_| \t\n\\]')
+    syl_chars   = Combine (OneOrMore (syl_str | Regex (r'\\.')))
     white       = Word (' \t')
     syllable    = Combine (Optional ('~') + syl_chars + ZeroOrMore (Literal ('~') + syl_chars)) + Optional ('-')
     lyr_elem    = (syllable | skip_note | extend_note | measure_end) + Optional (white).suppress ()
@@ -716,15 +717,17 @@ def reduceMids (parts, vidsnew, midiInst):       # remove redundant instruments 
 
 class MusicXml:
     typeMap = {1:'long', 2:'breve', 4:'whole', 8:'half', 16:'quarter', 32:'eighth', 64:'16th', 128:'32nd', 256:'64th'}
-    dynaMap = {'p':1,'pp':1,'ppp':1,'f':1,'ff':1,'fff':1,'mp':1,'mf':1,'sfz':1}
+    dynaMap = {'p':1,'pp':1,'ppp':1,'pppp':1,'f':1,'ff':1,'fff':1,'ffff':1,'mp':1,'mf':1,'sfz':1}
     tempoMap = {'larghissimo':40, 'moderato':104, 'adagissimo':44, 'allegretto':112, 'lentissimo':48, 'allegro':120, 'largo':56,
             'vivace':168, 'adagio':59, 'vivo':180, 'lento':62, 'presto':192, 'larghetto':66, 'allegrissimo':208, 'adagietto':76,
             'vivacissimo':220, 'andante':88, 'prestissimo':240, 'andantino':96}
     wedgeMap = {'>(':1, '>)':1, '<(':1,'<)':1,'crescendo(':1,'crescendo)':1,'diminuendo(':1,'diminuendo)':1}
-    artMap = {'.':'staccato','>':'accent','accent':'accent','wedge':'staccatissimo','tenuto':'tenuto'}
+    artMap = {'.':'staccato','>':'accent','accent':'accent','wedge':'staccatissimo','tenuto':'tenuto',
+              'breath':'breath-mark','marcato':'strong-accent','^':'strong-accent','slide':'scoop'}
     ornMap = {'trill':'trill-mark','T':'trill-mark','turn':'turn','uppermordent':'inverted-mordent','lowermordent':'mordent',
               'pralltriller':'inverted-mordent','mordent':'mordent','turn':'turn','invertedturn':'inverted-turn'}
-    tecMap = {'upbow':'up-bow', 'downbow':'down-bow', 'plus':'stopped'}
+    tecMap = {'upbow':'up-bow', 'downbow':'down-bow', 'plus':'stopped','open':'open-string','snap':'snap-pizzicato',
+              'thumb':'thumb-position'}
     capoMap = {'fine':('Fine','fine','yes'), 'D.S.':('D.S.','dalsegno','segno'), 'D.C.':('D.C.','dacapo','yes'),'dacapo':('D.C.','dacapo','yes'),
                'dacoda':('To Coda','tocoda','coda'), 'coda':('coda','coda','coda'), 'segno':('segno','segno','segno')}
     sharpness = ['Fb', 'Cb','Gb','Db','Ab','Eb','Bb','F','C','G','D','A', 'E', 'B', 'F#','C#','G#','D#','A#','E#','B#']
@@ -994,13 +997,16 @@ class MusicXml:
                     ntn = E.Element ('fermata', type='upright')
                 elif d == 'arpeggio':
                     ntn = E.Element ('arpeggiate', number='1')
-                elif d in ['-(', '~(', '-)', '~)']:
-                    lt = 'wavy'  if d[0] == '~' else 'solid'
-                    tp = 'start' if d[1] == '(' else 'stop'
+                elif d in ['~(', '~)']:
                     if d[1] == '(': tp = 'start'; s.glisnum += 1; gn = s.glisnum
                     else:           tp = 'stop'; gn = s.glisnum; s.glisnum -= 1
                     if s.glisnum < 0: s.glisnum = 0; continue   # stop without previous start
-                    ntn = E.Element ('glissando', {'line-type':lt, 'number':'%d' % gn, 'type':tp})
+                    ntn = E.Element ('glissando', {'line-type':'wavy', 'number':'%d' % gn, 'type':tp})
+                elif d in ['-(', '-)']:
+                    if d[1] == '(': tp = 'start'; s.slidenum += 1; gn = s.slidenum
+                    else:           tp = 'stop'; gn = s.slidenum; s.slidenum -= 1
+                    if s.slidenum < 0: s.slidenum = 0; continue   # stop without previous start
+                    ntn = E.Element ('slide', {'line-type':'solid', 'number':'%d' % gn, 'type':tp})
                 else: arts.append (d); continue
                 addElem (nots, ntn, lev + 1)
             if arts:        # do only note articulations and collect staff annotations in xmldecos
@@ -1035,10 +1041,20 @@ class MusicXml:
                 orn = E.Element ('ornaments')
                 addElem (nots, orn, lev)
                 addElem (orn, E.Element (s.ornMap[a]), lev + 1)
+            elif a in ['trill(','trill)']:
+                orn = E.Element ('ornaments')
+                addElem (nots, orn, lev)
+                type = 'start' if a.endswith ('(') else 'stop'
+                if type == 'start': addElem (orn, E.Element ('trill-mark'), lev + 1)                
+                addElem (orn, E.Element ('wavy-line', type=type), lev + 1)                
             elif a in s.tecMap:
                 tec = E.Element ('technical')
                 addElem (nots, tec, lev)
                 addElem (tec, E.Element (s.tecMap[a]), lev + 1)
+            elif a in '012345':
+                tec = E.Element ('technical')
+                addElem (nots, tec, lev)
+                addElemT (tec, 'fingering', a, lev + 1)
             else: decos.append (a)  # return staff annotations
         return decos
 
@@ -1055,7 +1071,10 @@ class MusicXml:
             lyrel = E.Element ('lyric', number = str (i + 1))
             addElem (nt, lyrel, lev)
             addElemT (lyrel, 'syllabic', type, lev + 1)
-            addElemT (lyrel, 'text', lyrobj.t[0].replace ('~',' '), lev + 1)
+            txt = lyrobj.t[0]                       # the syllabe
+            txt = re.sub (r'(?<!\\)~', ' ', txt)    # replace ~ by space when not escaped (preceded by \)
+            txt = re.sub (r'\\(.)', r'\1', txt)     # replace all escaped characters by themselves (for the time being)
+            addElemT (lyrel, 'text', txt, lev + 1)
 
     def doBeams (s, n, nt, den, lev):
         if hasattr (n, 'chord') or hasattr (n, 'grace'):
@@ -1100,6 +1119,14 @@ class MusicXml:
                 if ')' in d: type = 'stop'
                 else: type = 'crescendo' if '<' in d or 'crescendo' in d else 'diminuendo'
                 addDirection (maat, E.Element ('wedge', type=type), lev, gstaff)
+            elif d.startswith ('8v'):
+                if 'a' in d: type, plce = 'down', 'above'
+                else:        type, plce = 'up', 'below'
+                if ')' in d: type = 'stop'
+                addDirection (maat, E.Element ('octave-shift', type=type, size='8'), lev, gstaff, placement=plce)
+            elif d in (['ped','ped-up']):
+                type = 'stop' if d.endswith ('up') else 'start'
+                addDirection (maat, E.Element ('pedal', type=type), lev, gstaff)
             elif d in ['coda', 'segno']:
                 text, attr, val = s.capoMap [d]
                 dir = addDirection (maat, E.Element (text), lev, gstaff, placement='above')
@@ -1112,7 +1139,7 @@ class MusicXml:
                 sound = E.Element ('sound'); sound.set (attr, val)
                 addElem (dir, sound, lev + 1)
             elif d == '(' or d == '.(': s.slurbeg.append (d)   # start slur on next note
-            elif d in ['/-','//-','///-']:  # duplet tremolo sequence
+            elif d in ['/-','//-','///-','////-']:  # duplet tremolo sequence
                 s.tmnum, s.tmden, s.ntup, s.trem, s.intrem = 2, 1, 2, len (d) - 1, 1
             elif d in ['/','//','///']: s.trem = - len (d)  # single note tremolo
             else: s.nextdecos.append (d)    # keep annotation for the next note
@@ -1435,6 +1462,7 @@ class MusicXml:
     def mkPart (s, maten, id, lev, attrs, nstaves, rOpt):
         s.slurstack = []
         s.glisnum = 0;          # xml number attribute for glissandos
+        s.slidenum = 0;         # xml number attribute for slides
         s.unitLcur = s.unitL    # set the default unit length at begin of each voice
         s.curVolta = ''
         s.lyrdash = {}
