@@ -1590,7 +1590,7 @@ class MusicXml:
         elif x.startswith ('MIDI') or x.startswith ('midi'):
             r1 = re.search (r'program *(\d*) +(\d+)', x)
             r2 = re.search (r'channel *(\d+)', x)
-            r3 = re.search (r"drummap\s+([^_=]*)([A-Ga-g])([,']*)\s+(\d+)", x)
+            r3 = re.search (r"drummap\s+([_=^]*)([A-Ga-g])([,']*)\s+(\d+)", x)
             if r1: ch, prg = r1.groups ()       # channel nr or '', program nr
             if r2: ch, prg = r2.group (1), ''   # channel nr only
             if r1 or r2:
