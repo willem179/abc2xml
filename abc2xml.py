@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 79
+VERSION = 80
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -833,6 +833,14 @@ class MusicXml:
         addElemT (pitch, 'octave', str (octnum), lev + 1)
         return pitch, alter, '', ''
 
+    def getNoteDecos (s, n):
+        decos = s.nextdecos             # decorations encountered so far
+        ndeco = getattr (n, 'deco', 0)  # possible decorations of notes of a chord
+        if ndeco:                       # add decorations, translate used defined symbols
+            decos += [s.usrSyms.get (d, d).strip ('!+') for d in ndeco.t]
+        s.nextdecos = []
+        return decos
+
     def mkNote (s, n, lev):
         isgrace = getattr (n, 'grace', '')
         ischord = getattr (n, 'chord', '')
@@ -903,7 +911,14 @@ class MusicXml:
             addElem (nt, dot, lev + 1)
         ptup = (step, oct)              # pitch tuple without alteration to check for ties
         tstop = ptup in s.ties and s.ties[ptup][2] == s.overlayVnum  # open tie on this pitch tuple in this overlay
-        if acc and not tstop: addElemT (nt, 'accidental', s.accTab [acc], lev + 1) # only add accidental if note not tied
+        decos = s.getNoteDecos (n)      # get decorations for this note
+        if acc and not tstop:           # only add accidental if note not tied
+            e = E.Element ('accidental')
+            if 'courtesy' in decos:
+                e.set ('parentheses', 'yes')
+                decos.remove ('courtesy')
+            e.text = s.accTab [acc]
+            addElem (nt, e, lev + 1)
         tupnotation = ''                # start/stop notation element for tuplets
         if s.ntup >= 0:                 # add time modification element for tuplet notes
             tmod = mkTmod (s.tmnum, s.tmden, lev + 1)
@@ -913,13 +928,16 @@ class MusicXml:
             if s.ntup == 0:             # last tuplet note (and possible chord notes there after)
                 if rdvs: tupnotation = 'stop'   # only insert notation in the real note (rdvs > 0)
                 s.cmpNormType (rdvs, lev + 1)   # compute and/or add normal-type elements (-> s.ntype)
+        if 'stemless' in decos:
+            addElemT (nt, 'stem', 'none', lev + 1)
+            decos.remove ('stemless')
         if notehead:
             nh = addElemT (nt, 'notehead', re.sub (r'[+-]$', '', notehead), lev + 1)
             if notehead[-1] in '+-': nh.set ('filled', 'yes' if notehead[-1] == '+' else 'no')
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
         if gstaff: addElemT (nt, 'staff', str (gstaff), lev + 1)
         s.doBeams (n, nt, den, lev + 1)
-        s.doNotations (n, ptup, alter, tupnotation, tstop, nt, lev + 1)
+        s.doNotations (n, decos, ptup, alter, tupnotation, tstop, nt, lev + 1)
         if n.objs: s.doLyr (n, nt, lev + 1)
         return nt
 
@@ -937,7 +955,7 @@ class MusicXml:
                 addElemT (tmod, 'normal-type', s.ntype, lev + 1)
         s.tupnts = []                   # reset the tuplet buffer
 
-    def doNotations (s, n, ptup, alter, tupnotation, tstop, nt, lev):
+    def doNotations (s, n, decos, ptup, alter, tupnotation, tstop, nt, lev):
         slurs = getattr (n, 'slurs', 0) # slur ends
         pts = getattr (n, 'pitches', [])            # all chord notes available in the first note
         if pts:                                     # make list of pitches in chord: [(pitch, octave), ..]
@@ -959,11 +977,6 @@ class MusicXml:
             if slurs: slurs.t.append (')')          # close slur on this note
             else: slurs = pObj ('slurs', [')'])
         tstart = getattr (n, 'tie', 0)  # start a new tie
-        decos = s.nextdecos     # decorations encountered so far
-        ndeco = getattr (n, 'deco', 0)  # possible decorations of notes of a chord
-        if ndeco:               # add decorations, translate used defined symbols
-            decos += [s.usrSyms.get (d, d).strip ('!+') for d in ndeco.t]
-        s.nextdecos = []
         if not (tstop or tstart or decos or slurs or s.slurbeg or tupnotation or s.trem): return nt
         nots = E.Element ('notations')  # notation element needed
         if s.trem:  # +/- => tuple tremolo sequence / single note tremolo
