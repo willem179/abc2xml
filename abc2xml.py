@@ -734,7 +734,7 @@ class MusicXml:
     offTab = {'maj':8, 'm':11, 'min':11, 'mix':9, 'dor':10, 'phr':12, 'lyd':7, 'loc':13}
     modTab = {'maj':'major', 'm':'minor', 'min':'minor', 'mix':'mixolydian', 'dor':'dorian', 'phr':'phrygian', 'lyd':'lydian', 'loc':'locrian'}
     clefMap = { 'alto1':('C','1'), 'alto2':('C','2'), 'alto':('C','3'), 'alto4':('C','4'), 'tenor':('C','4'),
-                'bass3':('F','3'), 'bass':('F','4'), 'treble':('G','2'), 'perc':('percussion',''), 'none':('','')}
+                'bass3':('F','3'), 'bass':('F','4'), 'treble':('G','2'), 'perc':('percussion',''), 'none':('',''), 'tab':('TAB','5')}
     clefLineMap = {'B':'treble', 'G':'alto1', 'E':'alto2', 'C':'alto', 'A':'tenor', 'F':'bass3', 'D':'bass'}
     alterTab = {'=':'0', '_':'-1', '__':'-2', '^':'1', '^^':'2'}
     accTab = {'=':'natural', '_':'flat', '__':'flat-flat', '^':'sharp', '^^':'sharp-sharp'}
@@ -746,6 +746,7 @@ class MusicXml:
                 'B':'book', 'D':'discography', 'F':'fileurl', 'S':'source', 'P':'partmap', 'W':'lyrics'}
     metaMap = {'C':'composer'}  # mapping of composer is fixed
     metaTypes = {'composer':1,'lyricist':1,'poet':1,'arranger':1,'translator':1, 'rights':1} # valid MusicXML meta data types
+    tuning = 'E2,A2,D3,G3,B3,E4'.split (',')    # default string tuning (guitar)
 
     def __init__ (s):
         s.pageFmtCmd = []   # set by command line option -p
@@ -797,6 +798,9 @@ class MusicXml:
         s.pMapFound = 0     # at least one I:percmap has been found
         s.vcepid = {}       # voice_id -> part_id
         s.midiInst = {}     # inst_id -> (part_id, voice_id, channel, midi_number), remember instruments used
+        s.capo = 0          # fret position of the capodastro
+        ch10 = 'acoustic:bass:drum,35;bass:drum:1,36;side:stick,37;acoustic:snare,38;hand:clap,39;electric:snare,40;low:floor:tom,41;closed:hi:hat,42;high:floor:tom,43;pedal:hi-hat,44;low:tom,45;open:hi-hat,46;low-mid:tom,47;hi:mid:tom,48;crash:cymbal:1,49;high:tom,50;ride:cymbal:1,51;chinese:cymbal,52;ride:bell,53;tambourine,54;splash:cymbal,55;cowbell,56;crash:cymbal:2,57;vibraslap,58;ride:cymbal:2,59;hi:bongo,60;low:bongo,61;mute:hi:conga,62;open:hi:conga,63;low:conga,64;high:timbale,65;low:timbale,66;high:agogo,67;low:agogo,68;cabasa,69;maracas,70;short:whistle,71;long:whistle,72;short:guiro,73;long:guiro,74;claves,75;hi:wood:block,76;low:wood:block,77;mute:cuica,78;open:cuica,79;mute:triangle,80;open:triangle,81'
+        s.percsnd = [x.split (',') for x in ch10.split (';')]   # {name -> midi number} of standard channel 10 sound names
 
     def mkPitch (s, acc, note, oct, lev):
         if s.percVoice: # percussion map switched off by perc=off (see doClef)
@@ -1023,7 +1027,7 @@ class MusicXml:
                 else: arts.append (d); continue
                 addElem (nots, ntn, lev + 1)
             if arts:        # do only note articulations and collect staff annotations in xmldecos
-                rest = s.doArticulations (nots, arts, lev + 1)
+                rest = s.doArticulations (nt, nots, arts, lev + 1)
                 if rest: info ('unhandled note decorations: %s' % rest)
         if slurs:           # these are only slur endings
             for d in slurs.t:           # slurs to be closed on this note
@@ -1043,7 +1047,7 @@ class MusicXml:
         if nots.getchildren() != []:    # only add notations if not empty
             addElem (nt, nots, lev)
 
-    def doArticulations (s, nots, arts, lev):
+    def doArticulations (s, nt, nots, arts, lev):
         decos = []
         for a in arts:
             if a in s.artMap:
@@ -1064,10 +1068,23 @@ class MusicXml:
                 tec = E.Element ('technical')
                 addElem (nots, tec, lev)
                 addElem (tec, E.Element (s.tecMap[a]), lev + 1)
-            elif a in '012345':
+            elif a in '0123456':
                 tec = E.Element ('technical')
                 addElem (nots, tec, lev)
-                addElemT (tec, 'fingering', a, lev + 1)
+                if s.curClef == 'tab':
+                    ix = len (s.tuning) - int (a)
+                    bstep, boct = s.tuning [ix]
+                    bmidi = int (boct) * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (bstep)] + 12
+                    alt = int (nt.findtext ('pitch/alter') or 0)
+                    step = nt.findtext ('pitch/step')
+                    oct = int (nt.findtext ('pitch/octave'))
+                    midi = oct * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (step)] + alt + 12
+                    fret =  midi - bmidi - s.capo
+                    if fret < 25 and fret >= 0:
+                        addElemT (tec, 'fret', str (fret), lev + 1)
+                    addElemT (tec, 'string', a, lev + 1)
+                else:
+                    addElemT (tec, 'fingering', a, lev + 1)
             else: decos.append (a)  # return staff annotations
         return decos
 
@@ -1178,13 +1195,15 @@ class MusicXml:
                 s.percVoice = 0 if r and r.group (2) not in ['on','true','perc'] else 1
                 field = re.sub (r'(perc|map)\s*=\s*(\S*)', '', field)   # erase the perc= for proper clef matching
             clef, gtrans = 0, 0
-            clefn = re.search (r'alto1|alto2|alto4|alto|tenor|bass3|bass|treble|perc|none', field)
+            clefn = re.search (r'alto1|alto2|alto4|alto|tenor|bass3|bass|treble|perc|none|tab', field)
             clefm = re.search (r"(?:^m=| m=|middle=)([A-Ga-g])([,']*)", field)
             trans_oct2 = re.search (r'octave=([-+]?\d)', field)
             trans = re.search (r'(?:^t=| t=|transpose=)(-?[\d]+)', field)
             trans_oct = re.search (r'([+-^_])(8|15)', field)
             cue_onoff = re.search (r'cue=(on|off)', field)
+            strings = re.search (r"strings=(\S+)", field)
             stafflines = re.search (r'stafflines=\s*(\d)', field)
+            capo = re.search (r'capo=(\d+)', field)
             if clefn:
                 clef = clefn.group ()
             if clefm:
@@ -1217,10 +1236,23 @@ class MusicXml:
                 addElemT (e, 'chromatic', str (trans.group (1)), lev + 3)
                 atts.append ((9, e))
             if cue_onoff: s.gcue_on = cue_onoff.group (1) == 'on'
-            if stafflines:
+            nlines = 0
+            if clef == 'tab':
+                if strings: s.tuning = strings.group (1).split (',')
+                if capo: s.capo = int (capo.group (1))
+                nlines = str (len (s.tuning))
+            if stafflines or nlines:
                 e = E.Element ('staff-details')
-                addElemT (e, 'staff-lines', stafflines.group (1), lev + 2)
-                atts.append ((8, e))
+                if not nlines: nlines = stafflines.group (1)
+                addElemT (e, 'staff-lines', nlines, lev + 2)
+                if clef == 'tab':
+                    for line, t in enumerate (s.tuning):
+                        st = E.Element ('staff-tuning', line=str(line+1))
+                        addElemT (st, 'tuning-step', t[0], lev + 3)
+                        addElemT (st, 'tuning-octave', t[1], lev + 3)
+                        addElem (e, st, lev + 2)
+                if s.capo: addElemT (e, 'capo', str (s.capo), lev + 2)
+                atts.append ((8, e))                    
         atts = []               # collect xml attribute elements [(order-number, xml-element), ..]
         for ftype, field in fieldmap.items ():
             if not field:       # skip empty fields
@@ -1415,7 +1447,8 @@ class MusicXml:
             s.linebrk = 0
         for it, x in enumerate (t):
             if x.name == 'note' or x.name == 'rest':
-                if x.dur.t[0] == 0: info ('note/rest with duration 0 was skipped in part %s, voice %s, measure %d' % (s.pid, s.vid, i)); continue;
+                if x.dur.t[0] == 0:  # a leading zero was used for stemmless in abcm2ps, we only support !stemless!
+                    x.dur.t = tuple ([1, x.dur.t[1]])
                 note = s.mkNote (x, lev + 1)
                 addElem (maat, note, lev + 1)
             elif x.name == 'lbar':
@@ -1559,6 +1592,13 @@ class MusicXml:
                 u = {'cm':10., 'in':25.4, 'pt':25.4/72} [unit] if unit else 1.
                 s.pageFmtAbc [n] = float (x) * u   # convert ABC values to millimeters
             else: info ('error in page format: %s' % x)
+        def getMidNum (sndnm):
+            pnms = sndnm.split ('-')    # words in sound name from I:percmap
+            ps = s.percsnd [:]          # copy of the instruments
+            while pnms and len (ps) > 1:    # stop when no more words or when unique instrument found
+                pnm = pnms.pop (0)      # try first of the remaining words
+                ps = [(nm, mnum) for nm, mnum in ps if pnm in nm] 
+            return ps [0][1]            # midi number of (first) instrument
         def readPercMap (x):    # parse I:percmap <abc_note> <step> <MIDI> <notehead>
             def midiVal (acc, step, oct):   # abc note -> midi note number
                 oct = (4 if step.upper() == step else 5) + int (oct)
@@ -1566,10 +1606,12 @@ class MusicXml:
             acc, step, oct = r'([_^=]*)', r'([A-Ga-g])' , r"([,']*)"
             abc = acc + step + oct          # abc note
             nhd = r'(\w*[- ]?\w*\+?)?'      # optional xml notehead with optional + for filled
-            r = re.search (r'percmap\s*' + abc +'\s*'+ r'(?:(\*)|' + step + oct +')\s*'+ r'(?:(\*|\d+)|' + abc +')\s*'+ nhd, x)
+            snd = r'([a-z12_-]{2,})'          # channel 10 sound name (general midi)
+            r = re.search (r'percmap\s*' + abc +'\s*'+ r'(?:(\*)|' + step + oct +')\s*'+ r'(?:(\*|\d+)|' + snd + '|' + abc +')\s*'+ nhd, x)
             if not r: info ('error in I: %s' % x); return
-            acc, astep, aoct, nast, nstep, noct, midi, macc, mstep, moct, head = r.groups ()
+            acc, astep, aoct, nast, nstep, noct, midi, sndnm, macc, mstep, moct, head = r.groups ()
             aoct, noct, moct = [-len (x) if ',' in x else len (x) for x in [aoct, noct or '', moct or '']]
+            if sndnm: midi = getMidNum (sndnm)
             midi = str (midiVal (acc, astep, aoct)) if midi == '*' else midi if midi else str (midiVal (macc, mstep, moct))
             if nast: nstep, noct = astep, aoct
             head = head.replace ('-',' ').replace (' x','-x')   # convert abc note head names to xml
