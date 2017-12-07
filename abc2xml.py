@@ -181,6 +181,21 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     noBarMeasure = Group (ZeroOrMore (inline_field) + Optional (bar_left) + OneOrMore (element) + Optional (linebreak) + Optional (lyr_blk))
     abc_voice = ZeroOrMore (measure) + Optional (noBarMeasure | Group (bar_left)) + ZeroOrMore (inline_field).suppress () + StringEnd ()
 
+    #----------------------------------------
+    # I:percmap note [step] [midi] [note-head]
+    #----------------------------------------
+
+    white2 = (white | StringEnd ()).suppress ()
+    w3 = Optional (white2)
+    percid = Word (alphanums + '-')
+    step = basenote + Optional (octave, 0)
+    pitchg = Group (Optional (accidental, '') + step + FollowedBy (white2))
+    stepg = Group (step + FollowedBy (white2)) | Literal ('*')
+    midi = (Literal ('*') | number | pitchg | percid)
+    nhd = Optional (Combine (percid + Optional ('+')), '')
+    perc_wsp = Literal ('percmap') + w3 + pitchg + w3 + Optional (stepg, '*') + w3 + Optional (midi, '*') + w3 + nhd
+    abc_percmap = perc_wsp.leaveWhitespace ()
+
     #----------------------------------------------------------------
     # Parse actions to convert all relevant results into an abstract
     # syntax tree where all tree nodes are instances of pObj
@@ -227,7 +242,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     b3.setParseAction (errorWarn)
     errors.setParseAction (errorWarn)
 
-    return abc_header, abc_voice, abc_scoredef
+    return abc_header, abc_voice, abc_scoredef, abc_percmap
 
 class pObj (object):    # every relevant parse result is converted into a pObj
     def __init__ (s, name, t, seq=0):   # t = list of nested parse results
@@ -799,7 +814,7 @@ class MusicXml:
         s.vcepid = {}       # voice_id -> part_id
         s.midiInst = {}     # inst_id -> (part_id, voice_id, channel, midi_number), remember instruments used
         s.capo = 0          # fret position of the capodastro
-        ch10 = 'acoustic:bass:drum,35;bass:drum:1,36;side:stick,37;acoustic:snare,38;hand:clap,39;electric:snare,40;low:floor:tom,41;closed:hi:hat,42;high:floor:tom,43;pedal:hi-hat,44;low:tom,45;open:hi-hat,46;low-mid:tom,47;hi:mid:tom,48;crash:cymbal:1,49;high:tom,50;ride:cymbal:1,51;chinese:cymbal,52;ride:bell,53;tambourine,54;splash:cymbal,55;cowbell,56;crash:cymbal:2,57;vibraslap,58;ride:cymbal:2,59;hi:bongo,60;low:bongo,61;mute:hi:conga,62;open:hi:conga,63;low:conga,64;high:timbale,65;low:timbale,66;high:agogo,67;low:agogo,68;cabasa,69;maracas,70;short:whistle,71;long:whistle,72;short:guiro,73;long:guiro,74;claves,75;hi:wood:block,76;low:wood:block,77;mute:cuica,78;open:cuica,79;mute:triangle,80;open:triangle,81'
+        ch10 = 'acoustic-bass-drum,35;bass-drum-1,36;side-stick,37;acoustic-snare,38;hand-clap,39;electric-snare,40;low-floor-tom,41;closed-hi-hat,42;high-floor-tom,43;pedal-hi-hat,44;low-tom,45;open-hi-hat,46;low-mid-tom,47;hi-mid-tom,48;crash-cymbal-1,49;high-tom,50;ride-cymbal-1,51;chinese-cymbal,52;ride-bell,53;tambourine,54;splash-cymbal,55;cowbell,56;crash-cymbal-2,57;vibraslap,58;ride-cymbal-2,59;hi-bongo,60;low-bongo,61;mute-hi-conga,62;open-hi-conga,63;low-conga,64;high-timbale,65;low-timbale,66;high-agogo,67;low-agogo,68;cabasa,69;maracas,70;short-whistle,71;long-whistle,72;short-guiro,73;long-guiro,74;claves,75;hi-wood-block,76;low-wood-block,77;mute-cuica,78;open-cuica,79;mute-triangle,80;open-triangle,81'
         s.percsnd = [x.split (',') for x in ch10.split (';')]   # {name -> midi number} of standard channel 10 sound names
 
     def mkPitch (s, acc, note, oct, lev):
@@ -1592,29 +1607,28 @@ class MusicXml:
                 u = {'cm':10., 'in':25.4, 'pt':25.4/72} [unit] if unit else 1.
                 s.pageFmtAbc [n] = float (x) * u   # convert ABC values to millimeters
             else: info ('error in page format: %s' % x)
-        def getMidNum (sndnm):
-            pnms = sndnm.split ('-')    # words in sound name from I:percmap
-            ps = s.percsnd [:]          # copy of the instruments
-            while pnms and len (ps) > 1:    # stop when no more words or when unique instrument found
-                pnm = pnms.pop (0)      # try first of the remaining words
-                ps = [(nm, mnum) for nm, mnum in ps if pnm in nm] 
-            return ps [0][1]            # midi number of (first) instrument
         def readPercMap (x):    # parse I:percmap <abc_note> <step> <MIDI> <notehead>
+            def getMidNum (sndnm):
+                pnms = sndnm.split ('-')    # words in sound name from I:percmap
+                ps = s.percsnd [:]          # copy of the instruments
+                xs = [(nm, mnum) for nm, mnum in ps if nm == sndnm]
+                if len (xs): return xs[0][1]    # perfect match
+                while pnms and len (ps) > 1:    # stop when no more words or when unique instrument found
+                    pnm = pnms.pop (0)      # try first of the remaining words
+                    ps = [(nm, mnum) for nm, mnum in ps if nm.find (pnm) > -1]
+                if len (ps) == 0: info ('drum sound: %s not found' % sndnm); return '38'
+                return ps [0][1]            # midi number of (first) instrument found
             def midiVal (acc, step, oct):   # abc note -> midi note number
                 oct = (4 if step.upper() == step else 5) + int (oct)
                 return oct * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (step.upper())] + {'^':1,'_':-1,'=':0}.get (acc, 0) + 12
-            acc, step, oct = r'([_^=]*)', r'([A-Ga-g])' , r"([,']*)"
-            abc = acc + step + oct          # abc note
-            nhd = r'(\w*[- ]?\w*\+?)?'      # optional xml notehead with optional + for filled
-            snd = r'([a-z12_-]{2,})'          # channel 10 sound name (general midi)
-            r = re.search (r'percmap\s*' + abc +'\s*'+ r'(?:(\*)|' + step + oct +')\s*'+ r'(?:(\*|\d+)|' + snd + '|' + abc +')\s*'+ nhd, x)
-            if not r: info ('error in I: %s' % x); return
-            acc, astep, aoct, nast, nstep, noct, midi, sndnm, macc, mstep, moct, head = r.groups ()
-            aoct, noct, moct = [-len (x) if ',' in x else len (x) for x in [aoct, noct or '', moct or '']]
-            if sndnm: midi = getMidNum (sndnm)
-            midi = str (midiVal (acc, astep, aoct)) if midi == '*' else midi if midi else str (midiVal (macc, mstep, moct))
-            if nast: nstep, noct = astep, aoct
-            head = head.replace ('-',' ').replace (' x','-x')   # convert abc note head names to xml
+            p0, p1, p2, p3, p4 = abc_percmap.parseString (x).asList ()  # percmap, abc-note, display-step, midi, note-head
+            acc, astep, aoct = p1
+            nstep, noct = (astep, aoct) if p2 == '*' else p2
+            if p3 == '*':                           midi = str (midiVal (acc, astep, aoct))
+            elif isinstance (p3, types.ListType):   midi = str (midiVal (p3[0], p3[1], p3[2]))
+            elif isinstance (p3, types.IntType):    midi = str (p3)
+            else:                                   midi = getMidNum (p3.lower ())
+            head = p4.replace ('-',' ').replace (' x','-x')   # convert abc note head names to xml
             s.percMap [(s.pid, acc + astep, aoct)] = (nstep, noct, midi, head)
         if x.startswith ('score') or x.startswith ('staves'):
             s.staveDefs += [x]          # collect all voice mappings
@@ -1936,7 +1950,7 @@ def xml2mxl (pad, fnm, data):   # write xml data to compressed .mxl file
 def convert (pad, fnm, abc_string, mxl, rOpt=False, tOpt=False, bOpt=False):
     # these globals should be initialised (as in the __main__ secion) before calling convert
     global mxm                                          # optimisation 1: keep instance of MusicXml
-    global abc_header, abc_voice, abc_scoredef          # optimisation 2: keep computed grammars
+    global abc_header, abc_voice, abc_scoredef, abc_percmap # optimisation 2: keep computed grammars
     score = mxm.parse (abc_string, rOpt, bOpt)
     xmldoc = fixDoctype (score)
     ipad, ifnm = os.path.split (fnm)                    # base name of input path is
@@ -1948,7 +1962,7 @@ def convert (pad, fnm, abc_string, mxl, rOpt=False, tOpt=False, bOpt=False):
             outfile.write (xmldoc)
             outfile.close ()
             info ('%s written' % outfnm, warn=0)
-        if mxl: xml2mxl (pad, ifnm, xmldoc)              # also write a compressed version
+        if mxl: xml2mxl (pad, ifnm, xmldoc)             # also write a compressed version
     else:
         outfile = sys.stdout
         outfile.write (xmldoc)
@@ -1962,7 +1976,7 @@ if __name__ == '__main__':
     from glob import glob
     import time
     global mxm  # keep instance of MusicXml
-    global abc_header, abc_voice, abc_scoredef  # keep computed grammars
+    global abc_header, abc_voice, abc_scoredef, abc_percmap # keep computed grammars
     mxm = MusicXml ()
 
     parser = OptionParser (usage='%prog [-h] [-r] [-t] [-b] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] [--meta MAP] <file1> [<file2> ...]', version='version %d' % VERSION)
@@ -1995,7 +2009,7 @@ if __name__ == '__main__':
         if tag not in mxm.metaTypes: parser.error ('--meta: tag %s is no valid XML creator type' % tag)
         mxm.metaMap [field] = tag
 
-    abc_header, abc_voice, abc_scoredef = abc_grammar ()    # compute grammar only once per file set
+    abc_header, abc_voice, abc_scoredef, abc_percmap = abc_grammar ()   # compute grammar only once per file set
     fnmext_list = []
     for i in args: fnmext_list += glob (i)
     if not fnmext_list: parser.error ('none of the input files exist')
