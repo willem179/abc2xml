@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 80
+VERSION = 81
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -1608,14 +1608,13 @@ class MusicXml:
                 s.pageFmtAbc [n] = float (x) * u   # convert ABC values to millimeters
             else: info ('error in page format: %s' % x)
         def readPercMap (x):    # parse I:percmap <abc_note> <step> <MIDI> <notehead>
-            def getMidNum (sndnm):
-                pnms = sndnm.split ('-')    # words in sound name from I:percmap
+            def getMidNum (sndnm):          # find midi number of GM drum sound name
+                pnms = sndnm.split ('-')    # sound name parts (from I:percmap)
                 ps = s.percsnd [:]          # copy of the instruments
-                xs = [(nm, mnum) for nm, mnum in ps if nm == sndnm]
-                if len (xs): return xs[0][1]    # perfect match
-                while pnms and len (ps) > 1:    # stop when no more words or when unique instrument found
-                    pnm = pnms.pop (0)      # try first of the remaining words
-                    ps = [(nm, mnum) for nm, mnum in ps if nm.find (pnm) > -1]
+                _f = lambda ip, xs, pnm: ip < len (xs) and xs[ip].find (pnm) > -1   # part xs[ip] and pnm match
+                for ip, pnm in enumerate (pnms):    # match all percmap sound name parts
+                    ps = [(nm, mnum) for nm, mnum in ps if _f (ip, nm.split ('-'), pnm) ]   # filter instruments
+                    if len (ps) <= 1: break # no match or one instrument left
                 if len (ps) == 0: info ('drum sound: %s not found' % sndnm); return '38'
                 return ps [0][1]            # midi number of (first) instrument found
             def midiVal (acc, step, oct):   # abc note -> midi note number
