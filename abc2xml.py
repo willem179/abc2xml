@@ -534,6 +534,7 @@ def splitHeaderVoices (abctext):
     for x in header[1:-1].split (']['):
         if x[0] == 'V': vfs.append (x)          # filter voice- and midi-definitions
         elif x[:6] == 'I:MIDI': vfs.append (x)  # from the header to vfs
+        elif x[:9] == 'I:percmap': vfs.append (x)  # and also percmap
         else: hfs.append (x)                    # all other fields stay in header
     header = '[' + ']['.join (hfs) + ']'        # restore the header
     abctext = ('[' + ']['.join (vfs) + ']' if vfs else '') + abctext    # prepend voice/midi from header before abctext
@@ -1966,7 +1967,25 @@ def convert (pad, fnm, abc_string, mxl, rOpt=False, tOpt=False, bOpt=False):
         outfile = sys.stdout
         outfile.write (xmldoc)
         outfile.write ('\n')
-    
+
+def readfile (fnmext, errmsg='read error: '):
+    try:
+        fobj = open (fnmext, 'rb')
+        encoded_data = fobj.read ()
+        fobj.close ()
+        return encoded_data if type (encoded_data) == uni_type else decodeInput (encoded_data)
+    except Exception as e:
+        info (errmsg + repr (e) + ' ' + fnmext)
+        return None
+
+def expand_abc_include (abctxt):
+    ys = []
+    for x in abctxt.splitlines ():
+        if x.startswith ('%%abc-include') or x.startswith ('I:abc-include'):
+            x = readfile (x[13:].strip (), 'include error: ')
+        if x != None: ys.append (x)
+    return '\n'.join (ys)
+
 #----------------
 # Main Program
 #----------------
@@ -2021,11 +2040,8 @@ if __name__ == '__main__':
         if os.path.isdir (fnmext):
             info ('skipped directory %s. Only files are accepted' % fnmext)
             continue
-
-        fobj = open (fnmext, 'rb')
-        encoded_data = fobj.read ()
-        fobj.close ()
-        abctext = encoded_data if type (encoded_data) == uni_type else decodeInput (encoded_data)
+        abctext = readfile (fnmext)
+        abctext = expand_abc_include (abctext)
         fragments =  abctext.split ('X:')
         preamble = fragments [0]    # tunes can be preceeded by formatting instructions
         tunes = fragments[1:]
