@@ -608,6 +608,7 @@ def mergePartList (parts, rOpt, is_grand=0):    # merge parts, make grand staff 
         for m, e in xs:
             for c in e.getchildren ():
                 if c.tag == 'clef': continue    # keep clef attribute
+                if c.tag == 'staff-details': continue    # keep staff-details attribute
                 e.remove (c)                    # delete all other attrinutes for higher staff numbers
             if len (e.getchildren ()) == 0: m.remove (e)    # remove empty attributes element
 
@@ -1193,7 +1194,6 @@ class MusicXml:
     def doFields (s, maat, fieldmap, lev):
         def instDir (midelm, midnum, dirtxt):
             instId = 'I%s-%s' % (s.pid, s.vid)
-            gstaff = s.gStaffNums.get (s.vid, 0)        # staff number of the current voice
             words = E.Element ('words'); words.text = dirtxt % midnum
             snd = E.Element ('sound')
             mi = E.Element ('midi-instrument', id=instId)
@@ -1234,7 +1234,6 @@ class MusicXml:
                 sign, line = s.clefMap [clef]
                 if not sign: return
                 c = E.Element ('clef')
-                gstaff = s.gStaffNums.get (s.vid, 0)        # the current staff number
                 if gstaff: c.set ('number', str (gstaff))   # only add staff number when defined
                 addElemT (c, 'sign', sign, lev + 2)
                 if line: addElemT (c, 'line', line, lev + 2)
@@ -1259,6 +1258,7 @@ class MusicXml:
                 nlines = str (len (s.tuning))
             if stafflines or nlines:
                 e = E.Element ('staff-details')
+                if gstaff: e.set ('number', str (gstaff))   # only add staff number when defined
                 if not nlines: nlines = stafflines.group (1)
                 addElemT (e, 'staff-lines', nlines, lev + 2)
                 if clef == 'tab':
@@ -1270,6 +1270,7 @@ class MusicXml:
                 if s.capo: addElemT (e, 'capo', str (s.capo), lev + 2)
                 atts.append ((8, e))                    
         atts = []               # collect xml attribute elements [(order-number, xml-element), ..]
+        gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
         for ftype, field in fieldmap.items ():
             if not field:       # skip empty fields
                 continue
@@ -1355,7 +1356,6 @@ class MusicXml:
                 words = E.Element ('rehearsal')
                 words.set ('font-weight', 'bold')
                 words.text = field
-                gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
                 addDirection (maat, words, lev, gstaff, placement='above')
             elif ftype in 'TCOAZNGHRBDFSU':
                 info ('**illegal header field in body: %s, content: %s' % (ftype, field))
