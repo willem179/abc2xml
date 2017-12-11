@@ -949,9 +949,9 @@ class MusicXml:
             if s.ntup == 0:             # last tuplet note (and possible chord notes there after)
                 if rdvs: tupnotation = 'stop'   # only insert notation in the real note (rdvs > 0)
                 s.cmpNormType (rdvs, lev + 1)   # compute and/or add normal-type elements (-> s.ntype)
-        if 'stemless' in decos:
+        if 'stemless' in decos or (s.nostems and n.name != 'rest'):
             addElemT (nt, 'stem', 'none', lev + 1)
-            decos.remove ('stemless')
+            if 'stemless' in decos: decos.remove ('stemless')
         if notehead:
             nh = addElemT (nt, 'notehead', re.sub (r'[+-]$', '', notehead), lev + 1)
             if notehead[-1] in '+-': nh.set ('filled', 'yes' if notehead[-1] == '+' else 'no')
@@ -1256,6 +1256,7 @@ class MusicXml:
                 if strings: s.tuning = strings.group (1).split (',')
                 if capo: s.capo = int (capo.group (1))
                 nlines = str (len (s.tuning))
+                s.nostems = 'nostems' in field  # tab clef without stems
             if stafflines or nlines:
                 e = E.Element ('staff-details')
                 if gstaff: e.set ('number', str (gstaff))   # only add staff number when defined
@@ -1534,6 +1535,7 @@ class MusicXml:
         s.gtrans = 0            # reset octave transposition (by clef)
         s.percVoice = 0         # 1 if percussion clef encountered
         s.curClef = ''          # current abc clef (for percmap)
+        s.nostems = 0           # for the tab clef
         part = E.Element ('part', id=id)
         s.overlayVnum = 0       # overlay voice number to relate ties that extend from one overlayed measure to the next
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
