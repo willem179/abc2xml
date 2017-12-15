@@ -957,7 +957,7 @@ class MusicXml:
             if notehead[-1] in '+-': nh.set ('filled', 'yes' if notehead[-1] == '+' else 'no')
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
         if gstaff: addElemT (nt, 'staff', str (gstaff), lev + 1)
-        s.doBeams (n, nt, den, lev + 1)
+        if not s.nostems: s.doBeams (n, nt, den, lev + 1)   # no stems -> no beams in a tab staff
         s.doNotations (n, decos, ptup, alter, tupnotation, tstop, nt, lev + 1)
         if n.objs: s.doLyr (n, nt, lev + 1)
         return nt
@@ -1630,7 +1630,7 @@ class MusicXml:
             elif isinstance (p3, types.ListType):   midi = str (midiVal (p3[0], p3[1], p3[2]))
             elif isinstance (p3, types.IntType):    midi = str (p3)
             else:                                   midi = getMidNum (p3.lower ())
-            head = p4.replace ('-',' ').replace (' x','-x')   # convert abc note head names to xml
+            head = re.sub (r'(.)-([^x])', r'\1 \2', p4) # convert abc note head names to xml
             s.percMap [(s.pid, acc + astep, aoct)] = (nstep, noct, midi, head)
         if x.startswith ('score') or x.startswith ('staves'):
             s.staveDefs += [x]          # collect all voice mappings
