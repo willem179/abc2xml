@@ -93,6 +93,12 @@ Also W: fields are treated in this way (concatenated). With the command line opt
 appear as one block of text at the bottom of the score (with MuseScore).</p></li>
 <li>Option <b>-t</b> Use the first title field (T:) as file name. Question mark, comma and quote are replaced by underscore.</li>
 <li>Option <b>-b</b> The default line break character is set to EOL in stead of $ (the default).</li>
+<li>Option <b>-f</b> forces <em>abc2xml</em> to calculate string/fret allocations for all notes in each
+tab staff. These allocations are added as notation elements to the XML file.
+Without <b>-f</b> no string/fret notation elements will be added to the XML file, leaving the
+allocation to the score editor that reads the XML file. The current allocation algorithm in <em>abc2xml</em> is
+very simple and will produce unplayable results in many cases. Explicit string numbers (finger decorations) can be added
+to the ABC code to get correct results. See <a href="#tab">tablature paragraph</a></li>
 </ul>
 <h3>Download</h3>
 <p>The python script: <a href="abc2xml.py-VERSION.zip">abc2xml.py-VERSION.zip</a>

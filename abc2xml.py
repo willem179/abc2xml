@@ -833,7 +833,6 @@ class MusicXml:
         s.capo = 0          # fret position of the capodastro
         s.snaarvol = {}     # occupied strings
         s.tunmid = []       # midi numbers of the open strings (from high to low)
-        s.tuning = s.tuningDef  # reset string tuning to default
         s.fOpt = fOpt       # force string/fret allocations for tab staves
         s.orderChords = 0   # order notes in a chord
         s.chordDecos = {}   # decos that should be distributed to all chord notes for xml
@@ -1573,6 +1572,7 @@ class MusicXml:
         s.percVoice = 0         # 1 if percussion clef encountered
         s.curClef = ''          # current abc clef (for percmap)
         s.nostems = 0           # for the tab clef
+        s.tuning = s.tuningDef  # reset string tuning to default
         part = E.Element ('part', id=id)
         s.overlayVnum = 0       # overlay voice number to relate ties that extend from one overlayed measure to the next
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
