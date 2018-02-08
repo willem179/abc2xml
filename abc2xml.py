@@ -27,10 +27,12 @@ VERSION = 81
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
 if python3:
+    int_type = int
     list_type = list
     str_type = str
     uni_type = str
 else:
+    int_type = types.IntType
     list_type = types.ListType
     str_type = types.StringTypes
     uni_type = types.UnicodeType
@@ -732,7 +734,7 @@ def stepTrans (step, soct, clef):   # [A-G] (1...8)
 def reduceMids (parts, vidsnew, midiInst):       # remove redundant instruments from a part
     for pid, part in zip (vidsnew, parts):
         mids, repls, has_perc = {}, {}, 0
-        for ipid, ivid, ch, prg in list (midiInst.values ()):
+        for ipid, ivid, ch, prg in sorted (list (midiInst.values ())):
             if ipid != pid: continue                # only instruments from part pid
             if ch == '10': has_perc = 1; continue   # only consider non percussion instruments
             instId, inst = 'I%s-%s' % (ipid, ivid), (ch, prg)
@@ -1008,7 +1010,7 @@ class MusicXml:
         if pts:                                     # make list of pitches in chord: [(pitch, octave), ..]
             if type (pts.pitch) == pObj: pts = [pts.pitch]      # chord with one note
             else: pts = [tuple (p.t[-2:]) for p in pts.pitch]   # normal chord
-        for pt, (tie_alter, nts, vnum) in list (s.ties.items ()):   # scan all open ties and delete illegal ones
+        for pt, (tie_alter, nts, vnum) in sorted (list (s.ties.items ())):  # scan all open ties and delete illegal ones
             if vnum != s.overlayVnum: continue      # tie belongs to different overlay
             if pts and pt in pts: continue          # pitch tuple of tie exists in chord
             if getattr (n, 'chord', 0): continue    # skip chord notes
@@ -1359,7 +1361,7 @@ class MusicXml:
                     k = E.Element ('key')
                     koctave = []
                     lowerCaseSteps = [step.upper () for step, alter in alts if step.islower ()]
-                    for step, alter in list (s.keyAlts.items ()):
+                    for step, alter in sorted (list (s.keyAlts.items ())):
                         if alter == '0':                    # skip neutrals
                             del s.keyAlts [step.upper ()]   # otherwise you get neutral signs on normal notes
                             continue
@@ -1664,8 +1666,8 @@ class MusicXml:
             acc, astep, aoct = p1
             nstep, noct = (astep, aoct) if p2 == '*' else p2
             if p3 == '*':                           midi = str (midiVal (acc, astep, aoct))
-            elif isinstance (p3, types.ListType):   midi = str (midiVal (p3[0], p3[1], p3[2]))
-            elif isinstance (p3, types.IntType):    midi = str (p3)
+            elif isinstance (p3, list_type):        midi = str (midiVal (p3[0], p3[1], p3[2]))
+            elif isinstance (p3, int_type):         midi = str (p3)
             else:                                   midi = getMidNum (p3.lower ())
             head = re.sub (r'(.)-([^x])', r'\1 \2', p4) # convert abc note head names to xml
             s.percMap [(s.pid, acc + astep, aoct)] = (nstep, noct, midi, head)
@@ -2057,7 +2059,7 @@ if __name__ == '__main__':
         if not os.path.isdir (pad): parser.error ('%s is not a directory' % pad)
     if options.p:   # set page formatting values
         try:        # space, page-height, -width, margin-left, -right, -top, -bottom
-            mxm.pageFmtCmd = map (float, options.p.split (','))
+            mxm.pageFmtCmd = lmap (float, options.p.split (','))
             if len (mxm.pageFmtCmd) != 7: raise ValueError ('-p needs 7 values')
         except Exception as err: parser.error (err)
     for x in options.meta.split (','):
