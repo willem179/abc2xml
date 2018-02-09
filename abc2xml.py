@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 81
+VERSION = 82
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -734,7 +734,7 @@ def stepTrans (step, soct, clef):   # [A-G] (1...8)
 def reduceMids (parts, vidsnew, midiInst):       # remove redundant instruments from a part
     for pid, part in zip (vidsnew, parts):
         mids, repls, has_perc = {}, {}, 0
-        for ipid, ivid, ch, prg in sorted (list (midiInst.values ())):
+        for ipid, ivid, ch, prg, vol, pan in sorted (list (midiInst.values ())):
             if ipid != pid: continue                # only instruments from part pid
             if ch == '10': has_perc = 1; continue   # only consider non percussion instruments
             instId, inst = 'I%s-%s' % (ipid, ivid), (ch, prg)
@@ -823,7 +823,7 @@ class MusicXml:
         s.pageFmtAbc = []   # formatting from abc directives
         s.mdur = (4,4)      # duration of one measure
         s.gtrans = 0        # octave transposition (by clef)
-        s.midprg = ['', ''] # MIDI channel nr, program nr for the current part
+        s.midprg = ['', '', '', ''] # MIDI channel nr, program nr, volume, panning for the current part
         s.vid = ''          # abc voice id for the current voice
         s.pid = ''          # xml part id for the current voice
         s.gcue_on = 0       # insert <cue/> tag in each note
@@ -943,12 +943,12 @@ class MusicXml:
         if s.ntup >= 0:                 # modify duration for tuplet notes
             dvs = dvs * s.tmden // s.tmnum
         if dvs: addElemT (nt, 'duration', str (dvs), lev + 1)   # skip when dvs == 0, requirement of musicXML
-        if (s.midprg != ['', ''] or midi) and n.name != 'rest': # only add when %%midi was present or percussion
+        if (s.midprg != ['', '', '', ''] or midi) and n.name != 'rest': # only add when %%midi was present or percussion
             instId = 'I%s-%s' % (s.pid, 'X' + midi if midi else s.vid)
-            chan, midi = ('10', midi) if midi else s.midprg
+            chan, midi = ('10', midi) if midi else s.midprg [:2]
             inst = E.Element ('instrument', id=instId)  # instrument id for midi
             addElem (nt, inst, lev + 1)
-            if instId not in s.midiInst: s.midiInst [instId] = (s.pid, s.vid, chan, midi)   # for instrument list in mkScorePart
+            if instId not in s.midiInst: s.midiInst [instId] = (s.pid, s.vid, chan, midi, s.midprg [2], s.midprg [3]) # for instrument list in mkScorePart
         addElemT (nt, 'voice', '1', lev + 1)    # default voice, for merging later
         addElemT (nt, 'type', xmltype, lev + 1) # add note type
         for i in range (ndot):          # add dots
@@ -1568,7 +1568,7 @@ class MusicXml:
         s.curVolta = ''
         s.lyrdash = {}
         s.linebrk = 0
-        s.midprg = ['', '']     # MIDI channel nr, program nr for the current part
+        s.midprg = ['', '', '', ''] # MIDI channel nr, program nr, volume, panning for the current part
         s.gcue_on = 0           # reset cue note marker for each new voice
         s.gtrans = 0            # reset octave transposition (by clef)
         s.percVoice = 0         # 1 if percussion clef encountered
@@ -1592,13 +1592,15 @@ class MusicXml:
         return part
 
     def mkScorePart (s, id, vids_p, partAttr, lev):
-        def mkInst (instId, vid, midchan, midprog, midnot, lev):
+        def mkInst (instId, vid, midchan, midprog, midnot, vol, pan, lev):
             si = E.Element ('score-instrument', id=instId)
             addElemT (si, 'instrument-name', partAttr.get (vid, [''])[0], lev + 2)
             mi = E.Element ('midi-instrument', id=instId)
             if midchan: addElemT (mi, 'midi-channel', midchan, lev + 2)
             if midprog: addElemT (mi, 'midi-program', str (int (midprog) + 1), lev + 2) # compatible with abc2midi
             if midnot:  addElemT (mi, 'midi-unpitched', str (int (midnot) + 1), lev + 2)
+            if vol: addElemT (mi, 'volume', '%.2f' % (int (vol) / 1.27), lev + 2)
+            if pan: addElemT (mi, 'pan', '%.2f' % (int (pan) / 127. * 180 - 90), lev + 2)
             return (si, mi)
         naam, subnm, midprg = partAttr [id]
         sp = E.Element ('score-part', id='P'+id)
@@ -1609,9 +1611,9 @@ class MusicXml:
         snm.text = subnm
         if subnm: addElem (sp, snm, lev + 1)    # only add if subname was given
         inst = []
-        for instId, (pid, vid, chan, midprg) in sorted (s.midiInst.items ()):
+        for instId, (pid, vid, chan, midprg, vol, pan) in sorted (s.midiInst.items ()):
             midprg, midnot = ('0', midprg) if chan == '10' else (midprg, '')
-            if pid == id: inst.append (mkInst (instId, vid, chan, midprg, midnot, lev))
+            if pid == id: inst.append (mkInst (instId, vid, chan, midprg, midnot, vol, pan, lev))
         for si, mi in inst: addElem (sp, si, lev + 1)
         for si, mi in inst: addElem (sp, mi, lev + 1)
         return sp
@@ -1701,13 +1703,22 @@ class MusicXml:
             r1 = re.search (r'program *(\d*) +(\d+)', x)
             r2 = re.search (r'channel *(\d+)', x)
             r3 = re.search (r"drummap\s+([_=^]*)([A-Ga-g])([,']*)\s+(\d+)", x)
-            if r1: ch, prg = r1.groups ()       # channel nr or '', program nr
-            if r2: ch, prg = r2.group (1), ''   # channel nr only
-            if r1 or r2:
-                ch, prg = ch or s.midprg [0], prg or s.midprg [1]
+            r4 = re.search (r'control *(\d+) +(\d+)', x)
+            ch_nw, prg_nw, vol_nw, pan_nw = '', '', '', ''
+            if r1: ch_nw, prg_nw = r1.groups () # channel nr or '', program nr
+            if r2: ch_nw = r2.group (1)         # channel nr only
+            if r4:
+                cnum, cval = r4.groups ()       # controller number, controller value
+                if cnum == '7': vol_nw = cval
+                if cnum == '10': pan_nw = cval
+            if r1 or r2 or r4:
+                ch  = ch_nw  or s.midprg [0]
+                prg = prg_nw or s.midprg [1]
+                vol = vol_nw or s.midprg [2]
+                pan = pan_nw or s.midprg [3]
                 instId = 'I%s-%s' % (s.pid, s.vid)              # only look for real instruments, no percussion
                 if instId in s.midiInst: instChange (ch, prg)   # instChance -> doFields
-                s.midprg = [ch, prg]            # mknote: new instrument -> s.midiInst
+                s.midprg = [ch, prg, vol, pan]  # mknote: new instrument -> s.midiInst
             if r3:      # translate drummap to percmap
                 acc, step, oct, midi = r3.groups ()
                 oct = -len (oct) if ',' in x else len (oct)
@@ -1942,9 +1953,9 @@ class MusicXml:
             parts.append (part)
             vids.append (vid)
             partAttr [vid] = (pname, psubnm, s.midprg)
-            if s.midprg != ['', '']:    # when a part has only rests
+            if s.midprg != ['', '', '', '']:    # when a part has only rests
                 instId = 'I%s-%s' % (s.pid, s.vid)
-                if instId not in s.midiInst: s.midiInst [instId] = (s.pid, s.vid, s.midprg [0], s.midprg [1])
+                if instId not in s.midiInst: s.midiInst [instId] = (s.pid, s.vid, s.midprg [0], s.midprg [1], s.midprg [2], s.midprg [3])
         parts, vidsnew = mergeParts (parts, vids, s.staves, rOpt) # merge parts into staves as indicated by %%score
         parts, vidsnew = mergeParts (parts, vidsnew, s.grands, rOpt, 1) # merge grand staves
         reduceMids (parts, vidsnew, s.midiInst)
