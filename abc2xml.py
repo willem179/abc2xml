@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 82
+VERSION = 83
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -834,7 +834,8 @@ class MusicXml:
         s.midiInst = {}     # inst_id -> (part_id, voice_id, channel, midi_number), remember instruments used
         s.capo = 0          # fret position of the capodastro
         s.snaarvol = {}     # occupied strings
-        s.tunmid = []       # midi numbers of the open strings (from high to low)
+        s.tunmid = []       # midi numbers of strings
+        s.tunTup = []       # ordered midi numbers of strings [(midi_num, string_num), ...] (midi_num from high to low)
         s.fOpt = fOpt       # force string/fret allocations for tab staves
         s.orderChords = 0   # order notes in a chord
         s.chordDecos = {}   # decos that should be distributed to all chord notes for xml
@@ -1123,9 +1124,9 @@ class MusicXml:
                     midi = oct * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (step)] + alt + 12
                     if nt.findtext ('chord') == None: s.snaarvol = {}   # clear allocation on a non chord note
                     if a == '0':                    # no string annotation: find one
-                        for ix, smid in enumerate (s.tunmid):   # midi numbers of open strings from high to low
+                        for smid, istr in s.tunTup: # midi numbers of open strings from high to low
                             if midi >= smid:        # highest open string where this note can be played
-                                a = str (ix + 1)    # string number
+                                a = str (istr)      # string number
                                 if a not in s.snaarvol: break   # if string still free
                     s.snaarvol [a] = 1              # exclude string for next allocation
                     bmidi = s.tunmid [int (a) - 1]  # midi number of allocated string (with capodastro)
@@ -1292,9 +1293,11 @@ class MusicXml:
                 if capo: s.capo = int (capo.group (1))
                 if strings: s.tuning = strings.group (1).split (',')
                 s.tunmid = [int (boct) * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (bstep)] + 12 + s.capo for bstep, boct in s.tuning]
+                s.tunTup = sorted (zip (s.tunmid, range (len (s.tunmid), 0, -1)), reverse=1)
                 s.tunmid.reverse ()
                 nlines = str (len (s.tuning))
                 s.nostems = 'nostems' in field  # tab clef without stems
+                s.diafret = 'diafret' in field  # tab with diatonic fretting
             if stafflines or nlines:
                 e = E.Element ('staff-details')
                 if gstaff: e.set ('number', str (gstaff))   # only add staff number when defined
@@ -1307,7 +1310,8 @@ class MusicXml:
                         addElemT (st, 'tuning-octave', t[1], lev + 3)
                         addElem (e, st, lev + 2)
                 if s.capo: addElemT (e, 'capo', str (s.capo), lev + 2)
-                atts.append ((8, e))                    
+                atts.append ((8, e))
+        s.diafret = 0           # chromatic fretting is default
         atts = []               # collect xml attribute elements [(order-number, xml-element), ..]
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
         for ftype, field in fieldmap.items ():
@@ -1406,6 +1410,9 @@ class MusicXml:
             addElem (maat, att, lev)
             for _, att_elem in sorted (atts, key=lambda x: x[0]):   # ordering !
                 addElem (att, att_elem, lev + 1)
+        if s.diafret:
+            other = E.Element ('other-direction'); other.text = 'diatonic fretting'
+            addDirection (maat, other, lev, 0)
 
     def doTempo (s, maat, field, lev):
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
@@ -1953,7 +1960,7 @@ class MusicXml:
             parts.append (part)
             vids.append (vid)
             partAttr [vid] = (pname, psubnm, s.midprg)
-            if s.midprg != ['', '', '', '']:    # when a part has only rests
+            if s.midprg != ['', '', '', ''] and not s.percVoice:    # when a part has only rests
                 instId = 'I%s-%s' % (s.pid, s.vid)
                 if instId not in s.midiInst: s.midiInst [instId] = (s.pid, s.vid, s.midprg [0], s.midprg [1], s.midprg [2], s.midprg [3])
         parts, vidsnew = mergeParts (parts, vids, s.staves, rOpt) # merge parts into staves as indicated by %%score
