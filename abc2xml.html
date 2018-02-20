@@ -123,14 +123,14 @@ decoration: !/!, !//! or !///!. The number of slashes translates to the number o
 A tremolo between two chords (or notes) is given by decorating the <em>first</em> one with !/-!, !//-! or !///-!.
 For instance: !/-![CGE][CGE] or !///-!CC.</p></li>
 
-<li><a id="tab"><b>Tablature</b></a>
+<li><a id="tab"><b>Tablature</b></a> (see also <a href="https:wim.vree.org/js2/tabDrumDoc.html">the tutorial</a>)
 <p>Syntax:</p>
-<pre class="inline indent">V:n [clef=]tab [strings=E2,A2,...] [nostems] [capo=n] [other voice fields]</pre>
+<pre class="inline indent">V:n [clef=]tab [strings=E2,A2,...] [nostems] [capo=n] [diafret] [other voice fields]</pre>
 <ul style="margin-top:6px">
 <li><b>tab</b> The only required field (optionally preceded by <em>clef=</em>). The current voice will be translated to a
 tablature staff. When more voices are mapped to the same staff (with I:score), the clef will be the one of the first voice.</li>
 <li><b>strings=...</b> This optional field specifies the tuning of the strings (and implicitly the number of strings).
-It is a comma separated list (without spaces) of pitches from low to high. The attribute defaults (when omitted)
+It is a comma separated list (without spaces) of pitches from top string to bottom string. The attribute defaults (when omitted)
 to a guitar tuning (<em>strings=E2,A2,D3,G3,B3,E4</em>). The tuning pitches are not ABC notes, but pairs of step/octave values.
 E2 is an E in the second octave (E,, in ABC). The pitches correspond to string numbers in the score: 6,5,4,3,2,1. These
 are the lines of the tablature, where string 1 is the topmost line.</li>
@@ -139,6 +139,12 @@ modifies the tuning accordingly, and results in fret positions relative to the c
 capo element of MusicXML, but Finale Notepad does.)</li>
 <li><b>nostems</b> When present in the <em>tab</em> definition, no stems and no beams will be generated for this voice.
 Normally a tablature staff is created with stems (and beams where appropriate) on all notes.</li>
+<li><b>diafret</b> indicates an instrument with diatonic fretting. The fret numbers will
+correspond to scale steps on a diatonic scale (Mixolydian). This feature is not present in the current MusicXML specification and
+is therefore not supported by any software, except <a href="https://wim.vree.org/svgParse/xml2abc.html">xml2abc</a>,
+which will generate ABC code with diatonic fret numbers
+(with the -t option, see <a href="https://wim.vree.org/svgParse/xml2abc.html">readme</a>).
+</li>
 </ul>
 <p>For a <em>tab</em> staff notes are automatically translated to (optimal) fret positions on the strings.
 When the automatic layout does not provide the desired result, ABC notes can be manually decorated with string numbers.
@@ -545,7 +551,7 @@ by allocating the d's to string 1 and 2 respectively. We used the &quot;nostems&
 tab staff, because stems and beams are quite redundant when also a normal staff
 is present.</p>
 </li>
-<li><a id="perc"><b>Percussion maps</b></a>
+<li><a id="perc"><b>Percussion maps</b></a> (see also <a href="https:wim.vree.org/js2/tabDrumDoc.html">the tutorial</a>)
 <p>Syntax:</p>
 <pre class="indent">I:percmap abc-note [staff-step] drum-sound [xml-notehead]</pre>
 <ul>
