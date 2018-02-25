@@ -749,6 +749,26 @@ def reduceMids (parts, vidsnew, midiInst):       # remove redundant instruments 
                 id = e.get ('id')                   # replace all redundant instrument Id's
                 if id in repls: e.set ('id', repls [id])
 
+class stringAlloc:
+    def __init__ (s):
+        s.snaarVrij = []
+        s.curstaff = -1
+    def setlines (s, stflines, stfnum):
+        if stfnum != s.curstaff:
+            s.curstaff = stfnum
+            s.snaarVrij = []
+            for i in range (stflines): s.snaarVrij.append ([])
+    def isVrij (s, snaar, t1, t2):
+        xs = s.snaarVrij [snaar]
+        for i, (tb, te) in enumerate (xs):
+            if t1 >= te: continue   # te_prev < t1 <= te
+            if t1 >= tb: return 0   # tb <= t1 < te
+            if t2 > tb: return 0    # t1 < tb < t2
+            xs.insert (i, (t1,t2))  # te_prev < t1 < t2 < tb
+            return 1
+        xs.append ((t1,t2))
+        return 1
+
 class MusicXml:
     typeMap = {1:'long', 2:'breve', 4:'whole', 8:'half', 16:'quarter', 32:'eighth', 64:'16th', 128:'32nd', 256:'64th'}
     dynaMap = {'p':1,'pp':1,'ppp':1,'pppp':1,'f':1,'ff':1,'fff':1,'ffff':1,'mp':1,'mf':1,'sfz':1}
@@ -833,7 +853,6 @@ class MusicXml:
         s.vcepid = {}       # voice_id -> part_id
         s.midiInst = {}     # inst_id -> (part_id, voice_id, channel, midi_number), remember instruments used
         s.capo = 0          # fret position of the capodastro
-        s.snaarvol = {}     # occupied strings
         s.tunmid = []       # midi numbers of strings
         s.tunTup = []       # ordered midi numbers of strings [(midi_num, string_num), ...] (midi_num from high to low)
         s.fOpt = fOpt       # force string/fret allocations for tab staves
@@ -841,6 +860,7 @@ class MusicXml:
         s.chordDecos = {}   # decos that should be distributed to all chord notes for xml
         ch10 = 'acoustic-bass-drum,35;bass-drum-1,36;side-stick,37;acoustic-snare,38;hand-clap,39;electric-snare,40;low-floor-tom,41;closed-hi-hat,42;high-floor-tom,43;pedal-hi-hat,44;low-tom,45;open-hi-hat,46;low-mid-tom,47;hi-mid-tom,48;crash-cymbal-1,49;high-tom,50;ride-cymbal-1,51;chinese-cymbal,52;ride-bell,53;tambourine,54;splash-cymbal,55;cowbell,56;crash-cymbal-2,57;vibraslap,58;ride-cymbal-2,59;hi-bongo,60;low-bongo,61;mute-hi-conga,62;open-hi-conga,63;low-conga,64;high-timbale,65;low-timbale,66;high-agogo,67;low-agogo,68;cabasa,69;maracas,70;short-whistle,71;long-whistle,72;short-guiro,73;long-guiro,74;claves,75;hi-wood-block,76;low-wood-block,77;mute-cuica,78;open-cuica,79;mute-triangle,80;open-triangle,81'
         s.percsnd = [x.split (',') for x in ch10.split (';')]   # {name -> midi number} of standard channel 10 sound names
+        s.gTime = (0,0)     # (XML begin time, XML end time) in divisions
 
     def mkPitch (s, acc, note, oct, lev):
         if s.percVoice: # percussion map switched off by perc=off (see doClef)
@@ -943,7 +963,9 @@ class MusicXml:
             addElem (nt, pitch, lev + 1)
         if s.ntup >= 0:                 # modify duration for tuplet notes
             dvs = dvs * s.tmden // s.tmnum
-        if dvs: addElemT (nt, 'duration', str (dvs), lev + 1)   # skip when dvs == 0, requirement of musicXML
+        if dvs:
+            addElemT (nt, 'duration', str (dvs), lev + 1)   # skip when dvs == 0, requirement of musicXML
+            if not ischord: s.gTime = s.gTime [1], s.gTime [1] + dvs
         if (s.midprg != ['', '', '', ''] or midi) and n.name != 'rest': # only add when %%midi was present or percussion
             instId = 'I%s-%s' % (s.pid, 'X' + midi if midi else s.vid)
             chan, midi = ('10', midi) if midi else s.midprg [:2]
@@ -1122,13 +1144,12 @@ class MusicXml:
                     step = nt.findtext ('pitch/step')
                     oct = int (nt.findtext ('pitch/octave'))
                     midi = oct * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (step)] + alt + 12
-                    if nt.findtext ('chord') == None: s.snaarvol = {}   # clear allocation on a non chord note
                     if a == '0':                    # no string annotation: find one
                         for smid, istr in s.tunTup: # midi numbers of open strings from high to low
                             if midi >= smid:        # highest open string where this note can be played
+                                isvrij = s.strAlloc.isVrij (istr - 1, s.gTime [0], s.gTime [1])
                                 a = str (istr)      # string number
-                                if a not in s.snaarvol: break   # if string still free
-                    s.snaarvol [a] = 1              # exclude string for next allocation
+                                if isvrij: break
                     bmidi = s.tunmid [int (a) - 1]  # midi number of allocated string (with capodastro)
                     fret =  midi - bmidi            # fret position (respecting capodastro)
                     if fret < 25 and fret >= 0:
@@ -1296,6 +1317,7 @@ class MusicXml:
                 s.tunTup = sorted (zip (s.tunmid, range (len (s.tunmid), 0, -1)), reverse=1)
                 s.tunmid.reverse ()
                 nlines = str (len (s.tuning))
+                s.strAlloc.setlines (len (s.tuning), s.vcepid [s.vid])
                 s.nostems = 'nostems' in field  # tab clef without stems
                 s.diafret = 'diafret' in field  # tab with diatonic fretting
             if stafflines or nlines:
@@ -1949,12 +1971,14 @@ class MusicXml:
 
         lev = 0
         vids, parts, partAttr = [], [], {}
+        s.strAlloc = stringAlloc ()
         for vid, _, vce in ps:          # voice id, voice parse tree
             pname, psubnm, voicedef = vdefs [vid]   # part name
             attrmap ['V'] = voicedef    # abc text of first voice definition (after V:vid) or empty
             pid = 'P%s' % vid           # let part id start with an alpha
             s.vid = vid                 # avoid parameter passing, needed in mkNote for instrument id
             s.pid = s.vcepid [s.vid]    # xml part-id for the current voice
+            s.gTime = (0, 0)            # reset time
             part = s.mkPart (vce, pid, lev + 1, attrmap, s.gNstaves.get (vid, 0), rOpt)
             if 'Q' in attrmap: del attrmap ['Q']    # header tempo only in first part
             parts.append (part)

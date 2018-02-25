@@ -98,7 +98,8 @@ tab staff. These allocations are added as notation elements to the XML file.
 Without <b>-f</b> no string/fret notation elements will be added to the XML file, leaving the
 allocation to the score editor that reads the XML file. The current allocation algorithm in <em>abc2xml</em> is
 very simple and will produce unplayable results in many cases. Explicit string numbers (finger decorations) can be added
-to the ABC code to get correct results. See <a href="#tab">tablature paragraph</a></li>
+to the ABC code to get correct results. See <a href="#tab">tablature paragraph</a> and
+<a href="https://wim.vree.org/js2/tabDrumDoc.html">tutorial</a>.</li>
 </ul>
 <h3>Download</h3>
 <p>The python script: <a href="abc2xml.py-VERSION.zip">abc2xml.py-VERSION.zip</a>
@@ -123,7 +124,7 @@ decoration: !/!, !//! or !///!. The number of slashes translates to the number o
 A tremolo between two chords (or notes) is given by decorating the <em>first</em> one with !/-!, !//-! or !///-!.
 For instance: !/-![CGE][CGE] or !///-!CC.</p></li>
 
-<li><a id="tab"><b>Tablature</b></a> (see also <a href="https:wim.vree.org/js2/tabDrumDoc.html">the tutorial</a>)
+<li><a id="tab"><b>Tablature</b></a> (see also <a href="https://wim.vree.org/js2/tabDrumDoc.html">the tutorial</a>)
 <p>Syntax:</p>
 <pre class="inline indent">V:n [clef=]tab [strings=E2,A2,...] [nostems] [capo=n] [diafret] [other voice fields]</pre>
 <ul style="margin-top:6px">
@@ -551,7 +552,7 @@ by allocating the d's to string 1 and 2 respectively. We used the &quot;nostems&
 tab staff, because stems and beams are quite redundant when also a normal staff
 is present.</p>
 </li>
-<li><a id="perc"><b>Percussion maps</b></a> (see also <a href="https:wim.vree.org/js2/tabDrumDoc.html">the tutorial</a>)
+<li><a id="perc"><b>Percussion maps</b></a> (see also <a href="https://wim.vree.org/js2/tabDrumDoc.html">the tutorial</a>)
 <p>Syntax:</p>
 <pre class="indent">I:percmap abc-note [staff-step] drum-sound [xml-notehead]</pre>
 <ul>
