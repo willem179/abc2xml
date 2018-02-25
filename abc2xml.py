@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 83
+VERSION = 84
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -768,6 +768,13 @@ class stringAlloc:
             return 1
         xs.append ((t1,t2))
         return 1
+    def bezet (s, snaar, t1, t2):
+        xs = s.snaarVrij [snaar]
+        for i, (tb, te) in enumerate (xs):
+            if t1 >= te: continue   # te_prev < t1 <= te
+            xs.insert (i, (t1, t2))
+            return
+        xs.append ((t1,t2))
 
 class MusicXml:
     typeMap = {1:'long', 2:'breve', 4:'whole', 8:'half', 16:'quarter', 32:'eighth', 64:'16th', 128:'32nd', 256:'64th'}
@@ -1150,6 +1157,7 @@ class MusicXml:
                                 isvrij = s.strAlloc.isVrij (istr - 1, s.gTime [0], s.gTime [1])
                                 a = str (istr)      # string number
                                 if isvrij: break
+                    else: s.strAlloc.bezet (int (a) - 1, s.gTime [0], s.gTime [1])
                     bmidi = s.tunmid [int (a) - 1]  # midi number of allocated string (with capodastro)
                     fret =  midi - bmidi            # fret position (respecting capodastro)
                     if fret < 25 and fret >= 0:
