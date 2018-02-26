@@ -1152,12 +1152,18 @@ class MusicXml:
                     oct = int (nt.findtext ('pitch/octave'))
                     midi = oct * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (step)] + alt + 12
                     if a == '0':                    # no string annotation: find one
+                        firstFit = ''
                         for smid, istr in s.tunTup: # midi numbers of open strings from high to low
                             if midi >= smid:        # highest open string where this note can be played
                                 isvrij = s.strAlloc.isVrij (istr - 1, s.gTime [0], s.gTime [1])
                                 a = str (istr)      # string number
+                                if not firstFit: firstFit = a
                                 if isvrij: break
-                    else: s.strAlloc.bezet (int (a) - 1, s.gTime [0], s.gTime [1])
+                        if not isvrij:              # no free string, take the first fit (lowest fret)
+                            a = firstFit
+                            s.strAlloc.bezet (int (a) - 1, s.gTime [0], s.gTime [1])
+                    else:                           # force annotated string number 
+                        s.strAlloc.bezet (int (a) - 1, s.gTime [0], s.gTime [1])
                     bmidi = s.tunmid [int (a) - 1]  # midi number of allocated string (with capodastro)
                     fret =  midi - bmidi            # fret position (respecting capodastro)
                     if fret < 25 and fret >= 0:
