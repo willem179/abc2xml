@@ -751,24 +751,32 @@ def reduceMids (parts, vidsnew, midiInst):       # remove redundant instruments 
 
 class stringAlloc:
     def __init__ (s):
-        s.snaarVrij = []
-        s.curstaff = -1
+        s.snaarVrij = []    # [[(t1, t2) ...] for each string ]
+        s.snaarIx = []      # index in snaarVrij for each string
+        s.curstaff = -1     # staff being allocated
+    def beginZoek (s):      # reset snaarIx at start of each voice
+        s.snaarIx = []
+        for i in range (len (s.snaarVrij)): s.snaarIx.append (0)
     def setlines (s, stflines, stfnum):
-        if stfnum != s.curstaff:
+        if stfnum != s.curstaff:    # initialize for new staff
             s.curstaff = stfnum
             s.snaarVrij = []
             for i in range (stflines): s.snaarVrij.append ([])
-    def isVrij (s, snaar, t1, t2):
+            s.beginZoek ()
+    def isVrij (s, snaar, t1, t2):  # see if string snaar is free between t1 and t2
         xs = s.snaarVrij [snaar]
-        for i, (tb, te) in enumerate (xs):
+        for i in range (s.snaarIx [snaar], len (xs)):
+            tb, te = xs [i]
             if t1 >= te: continue   # te_prev < t1 <= te
-            if t1 >= tb: return 0   # tb <= t1 < te
-            if t2 > tb: return 0    # t1 < tb < t2
+            if t1 >= tb: s.snaarIx [snaar] = i; return 0    # tb <= t1 < te
+            if t2 > tb: s.snaarIx [snaar] = i; return 0     # t1 < tb < t2
+            s.snaarIx [snaar] = i;  # remember position for next call
             xs.insert (i, (t1,t2))  # te_prev < t1 < t2 < tb
             return 1
         xs.append ((t1,t2))
+        s.snaarIx [snaar] = len (xs) - 1
         return 1
-    def bezet (s, snaar, t1, t2):
+    def bezet (s, snaar, t1, t2):   # force allocation of note (t1,t2) on string snaar
         xs = s.snaarVrij [snaar]
         for i, (tb, te) in enumerate (xs):
             if t1 >= te: continue   # te_prev < t1 <= te
@@ -1993,6 +2001,7 @@ class MusicXml:
             s.vid = vid                 # avoid parameter passing, needed in mkNote for instrument id
             s.pid = s.vcepid [s.vid]    # xml part-id for the current voice
             s.gTime = (0, 0)            # reset time
+            s.strAlloc.beginZoek ()     # reset search index
             part = s.mkPart (vce, pid, lev + 1, attrmap, s.gNstaves.get (vid, 0), rOpt)
             if 'Q' in attrmap: del attrmap ['Q']    # header tempo only in first part
             parts.append (part)
