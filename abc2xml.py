@@ -876,6 +876,7 @@ class MusicXml:
         ch10 = 'acoustic-bass-drum,35;bass-drum-1,36;side-stick,37;acoustic-snare,38;hand-clap,39;electric-snare,40;low-floor-tom,41;closed-hi-hat,42;high-floor-tom,43;pedal-hi-hat,44;low-tom,45;open-hi-hat,46;low-mid-tom,47;hi-mid-tom,48;crash-cymbal-1,49;high-tom,50;ride-cymbal-1,51;chinese-cymbal,52;ride-bell,53;tambourine,54;splash-cymbal,55;cowbell,56;crash-cymbal-2,57;vibraslap,58;ride-cymbal-2,59;hi-bongo,60;low-bongo,61;mute-hi-conga,62;open-hi-conga,63;low-conga,64;high-timbale,65;low-timbale,66;high-agogo,67;low-agogo,68;cabasa,69;maracas,70;short-whistle,71;long-whistle,72;short-guiro,73;long-guiro,74;claves,75;hi-wood-block,76;low-wood-block,77;mute-cuica,78;open-cuica,79;mute-triangle,80;open-triangle,81'
         s.percsnd = [x.split (',') for x in ch10.split (';')]   # {name -> midi number} of standard channel 10 sound names
         s.gTime = (0,0)     # (XML begin time, XML end time) in divisions
+        s.tabStaff = ''     # == pid (part ID) for a tab staff
 
     def mkPitch (s, acc, note, oct, lev):
         if s.percVoice: # percussion map switched off by perc=off (see doClef)
@@ -918,7 +919,7 @@ class MusicXml:
         if ndeco:                       # add decorations, translate used defined symbols
             decos += [s.usrSyms.get (d, d).strip ('!+') for d in ndeco.t]
         s.nextdecos = []
-        if s.curClef == 'tab' and s.fOpt and n.name != 'rest':  # force fret/string allocation if explicit string decoration is missing
+        if s.tabStaff == s.pid and s.fOpt and n.name != 'rest':  # force fret/string allocation if explicit string decoration is missing
             if [d for d in decos if d in '0123456789'] == []: decos.append ('0')
         return decos
 
@@ -1154,7 +1155,7 @@ class MusicXml:
             elif a in '0123456':
                 tec = E.Element ('technical')
                 addElem (nots, tec, lev)
-                if s.curClef == 'tab':
+                if s.tabStaff == s.pid:             # current voice belongs to a tabStaff
                     alt = int (nt.findtext ('pitch/alter') or 0)    # find midi number of current note
                     step = nt.findtext ('pitch/step')
                     oct = int (nt.findtext ('pitch/octave'))
@@ -1333,13 +1334,14 @@ class MusicXml:
             if cue_onoff: s.gcue_on = cue_onoff.group (1) == 'on'
             nlines = 0
             if clef == 'tab':
+                s.tabStaff = s.pid
                 if capo: s.capo = int (capo.group (1))
                 if strings: s.tuning = strings.group (1).split (',')
                 s.tunmid = [int (boct) * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (bstep)] + 12 + s.capo for bstep, boct in s.tuning]
                 s.tunTup = sorted (zip (s.tunmid, range (len (s.tunmid), 0, -1)), reverse=1)
                 s.tunmid.reverse ()
                 nlines = str (len (s.tuning))
-                s.strAlloc.setlines (len (s.tuning), s.vcepid [s.vid])
+                s.strAlloc.setlines (len (s.tuning), s.pid)
                 s.nostems = 'nostems' in field  # tab clef without stems
                 s.diafret = 'diafret' in field  # tab with diatonic fretting
             if stafflines or nlines:
