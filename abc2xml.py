@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 # coding=latin-1
 '''
-Copyright (C) 2012: Willem G. Vree
+Copyright (C) 2012-2018: Willem G. Vree
 Contributions: Nils Liberg, Nicolas Froment, Norman Schmidt, Reinier Maliepaard, Martin Tarenskeen,
-               Paul Villiger, Alexander Scheutzow, Herbert Schneider
+               Paul Villiger, Alexander Scheutzow, Herbert Schneider, David Randolph
 
 This program is free software; you can redistribute it and/or modify it under the terms of the
 Lesser GNU General Public License as published by the Free Software Foundation;
@@ -21,7 +21,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 84
+VERSION = 86
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -2056,21 +2056,21 @@ def xml2mxl (pad, fnm, data):   # write xml data to compressed .mxl file
     info ('%s written' % outfile, warn=0)
 
 def convert (pad, fnm, abc_string, mxl, rOpt=False, tOpt=False, bOpt=False, fOpt=False):
-    # these globals should be initialised (as in the __main__ secion) before calling convert
-    global mxm                                          # optimisation 1: keep instance of MusicXml
-    global abc_header, abc_voice, abc_scoredef, abc_percmap # optimisation 2: keep computed grammars
     score = mxm.parse (abc_string, rOpt, bOpt, fOpt)
     xmldoc = fixDoctype (score)
+    writefile (pad, fnm, xmldoc, mxl, tOpt)
+
+def writefile (pad, fnm, xmldoc, mxlOpt, tOpt=False):
     ipad, ifnm = os.path.split (fnm)                    # base name of input path is
     if tOpt: ifnm = mxm.title.split ('\n')[0].replace (',','_').replace ("'",'_').replace ('?','_')
     if pad:
-        if not mxl or mxl in ['a', 'add']:
+        if not mxlOpt or mxlOpt in ['a', 'add']:
             outfnm = os.path.join (pad, ifnm + '.xml')  # joined with path from -o option
             outfile = open (outfnm, 'w')
             outfile.write (xmldoc)
             outfile.close ()
             info ('%s written' % outfnm, warn=0)
-        if mxl: xml2mxl (pad, ifnm, xmldoc)             # also write a compressed version
+        if mxlOpt: xml2mxl (pad, ifnm, xmldoc)          # also write a compressed version
     else:
         outfile = sys.stdout
         outfile.write (xmldoc)
@@ -2094,6 +2094,29 @@ def expand_abc_include (abctxt):
         if x != None: ys.append (x)
     return '\n'.join (ys)
 
+abc_header, abc_voice, abc_scoredef, abc_percmap = abc_grammar () # compute grammars only once
+mxm = MusicXml ()               # same for instance of MusicXml
+def getXmlScores (abc_string, skip=0, num=1, rOpt=False, tOpt=False, bOpt=False): # added by David Randolph
+    xml_strings = []
+    abctext = expand_abc_include (abc_string)
+    fragments =  abctext.split ('X:')
+    preamble = fragments [0]    # tunes can be preceeded by formatting instructions
+    tunes = fragments[1:]
+    if not tunes and preamble: tunes, preamble = ['1\n' + preamble], ''  # tune without X:
+    for itune, tune in enumerate (tunes):
+        if itune < skip: continue           # skip tunes, then read at most num tunes
+        if itune >= skip + num: break
+        tune = preamble + 'X:' + tune       # restore preamble before each tune
+        try:                                # convert string abctext -> file pad/fnmNum.xml
+            score = mxm.parse (tune, rOpt, tOpt, bOpt)
+            xml_str = fixDoctype (score)
+            xml_strings.append (xml_str)
+        except ParseException:
+            pass         # output already printed
+        except Exception as err:
+            info ('an exception occurred.\n%s' % err)
+    return xml_strings
+
 #----------------
 # Main Program
 #----------------
@@ -2101,9 +2124,6 @@ if __name__ == '__main__':
     from optparse import OptionParser
     from glob import glob
     import time
-    global mxm  # keep instance of MusicXml
-    global abc_header, abc_voice, abc_scoredef, abc_percmap # keep computed grammars
-    mxm = MusicXml ()
 
     parser = OptionParser (usage='%prog [-h] [-r] [-t] [-b] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] [--meta MAP] <file1> [<file2> ...]', version='version %d' % VERSION)
     parser.add_option ("-o", action="store", help="store xml files in DIR", default='', metavar='DIR')
@@ -2135,8 +2155,6 @@ if __name__ == '__main__':
         if field not in 'OAZNGHRBDFSPW': parser.error ('--meta: field %s is no valid ABC field' % field)
         if tag not in mxm.metaTypes: parser.error ('--meta: tag %s is no valid XML creator type' % tag)
         mxm.metaMap [field] = tag
-
-    abc_header, abc_voice, abc_scoredef, abc_percmap = abc_grammar ()   # compute grammar only once per file set
     fnmext_list = []
     for i in args: fnmext_list += glob (i)
     if not fnmext_list: parser.error ('none of the input files exist')
@@ -2150,20 +2168,9 @@ if __name__ == '__main__':
             info ('skipped directory %s. Only files are accepted' % fnmext)
             continue
         abctext = readfile (fnmext)
-        abctext = expand_abc_include (abctext)
-        fragments =  abctext.split ('X:')
-        preamble = fragments [0]    # tunes can be preceeded by formatting instructions
-        tunes = fragments[1:]
-        if not tunes and preamble: tunes, preamble = ['1\n' + preamble], ''  # tune without X:
-        skip, num = options.m       # skip tunes, then read at most num tunes
-        numtunes = min ([len (tunes), num])     # number of tunes to be converted
-        for itune, tune in enumerate (tunes):
-            if itune < skip: continue
-            if itune >= skip + num: break
-            tune = preamble + 'X:' + tune       # restore preamble before each tune
-            fnmNum = '%s%02d' % (fnm, itune + 1) if numtunes > 1 else fnm
-            try:                                # convert string abctext -> file pad/fnmNum.xml
-                convert (pad, fnmNum, tune, options.mxl, options.r, options.t, options.b, options.f)
-            except ParseException: pass         # output already printed
-            except Exception as err: info ('an exception occurred.\n%s' % err)
+        skip, num = options.m
+        xml_strings = getXmlScores (abctext, skip, num, options.r, options.t, options.b)
+        for itune, xmldoc in enumerate (xml_strings):
+            fnmNum = '%s%02d' % (fnm, itune + 1) if len (xml_strings) > 1 else fnm
+            writefile (pad, fnmNum, xmldoc, options.mxl, options.t)
     info ('done in %.2f secs' % (time.time () - t_start))
