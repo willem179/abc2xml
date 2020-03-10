@@ -21,7 +21,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 86
+VERSION = 87
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -1526,6 +1526,12 @@ class MusicXml:
         if len (rnt) == 2: addElemT (root, 'root-alter', alterMap [rnt[1]], lev + 2)
         kind = s.chordTab.get (sym.kind.t[0], 'major')
         addElemT (chord, 'kind', kind, lev + 1)
+        if hasattr (sym, 'bass'):
+            bnt = sym.bass.t
+            bass = E.Element ('bass')
+            addElem (chord, bass, lev + 1)
+            addElemT (bass, 'bass-step', bnt[0], lev + 2)
+            if len (bnt) == 2: addElemT (bass, 'bass-alter', alterMap [bnt[1]], lev + 2)
         degs = getattr (sym, 'degree', '')
         if degs:
             if type (degs) != list_type: degs = [degs]
