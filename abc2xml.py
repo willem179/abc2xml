@@ -21,7 +21,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 87
+VERSION = 88
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -901,7 +901,7 @@ class MusicXml:
         addElemT (pitch, 'step', nUp, lev + 1)
         alter = ''
         if (note, oct) in s.ties:
-            tied_alter, _, vnum = s.ties [(note,oct)]               # vnum = overlay voice number when tie started
+            tied_alter, _, vnum, _ = s.ties [(note,oct)]            # vnum = overlay voice number when tie started
             if vnum == s.overlayVnum: alter = tied_alter            # tied note in the same overlay -> same alteration
         elif acc:
             s.msreAlts [(nUp, octnum)] = s.alterTab [acc]
@@ -981,6 +981,14 @@ class MusicXml:
         if dvs:
             addElemT (nt, 'duration', str (dvs), lev + 1)   # skip when dvs == 0, requirement of musicXML
             if not ischord: s.gTime = s.gTime [1], s.gTime [1] + dvs
+        ptup = (step, oct)              # pitch tuple without alteration to check for ties
+        tstop = ptup in s.ties and s.ties[ptup][2] == s.overlayVnum  # open tie on this pitch tuple in this overlay
+        if tstop:
+            tie = E.Element ('tie', type='stop')
+            addElem (nt, tie, lev + 1)
+        if getattr (n, 'tie', 0):
+            tie = E.Element ('tie', type='start')
+            addElem (nt, tie, lev + 1)
         if (s.midprg != ['', '', '', ''] or midi) and n.name != 'rest': # only add when %%midi was present or percussion
             instId = 'I%s-%s' % (s.pid, 'X' + midi if midi else s.vid)
             chan, midi = ('10', midi) if midi else s.midprg [:2]
@@ -992,8 +1000,6 @@ class MusicXml:
         for i in range (ndot):          # add dots
             dot = E.Element ('dot')
             addElem (nt, dot, lev + 1)
-        ptup = (step, oct)              # pitch tuple without alteration to check for ties
-        tstop = ptup in s.ties and s.ties[ptup][2] == s.overlayVnum  # open tie on this pitch tuple in this overlay
         decos = s.getNoteDecos (n)      # get decorations for this note
         if acc and not tstop:           # only add accidental if note not tied
             e = E.Element ('accidental')
@@ -1048,7 +1054,7 @@ class MusicXml:
         if pts:                                     # make list of pitches in chord: [(pitch, octave), ..]
             if type (pts.pitch) == pObj: pts = [pts.pitch]      # chord with one note
             else: pts = [tuple (p.t[-2:]) for p in pts.pitch]   # normal chord
-        for pt, (tie_alter, nts, vnum) in sorted (list (s.ties.items ())):  # scan all open ties and delete illegal ones
+        for pt, (tie_alter, nts, vnum, ntelm) in sorted (list (s.ties.items ())):  # scan all open ties and delete illegal ones
             if vnum != s.overlayVnum: continue      # tie belongs to different overlay
             if pts and pt in pts: continue          # pitch tuple of tie exists in chord
             if getattr (n, 'chord', 0): continue    # skip chord notes
@@ -1056,7 +1062,9 @@ class MusicXml:
             if getattr (n, 'grace', 0): continue    # skip grace notes
             info ('tie between different pitches: %s%s converted to slur' % pt)
             del s.ties [pt]                         # remove the note from pending ties
-            e = [t for t in nts.findall ('tied') if t.get ('type') == 'start'][0]   # get the tie start element
+            e = [t for t in ntelm.findall ('tie') if t.get ('type') == 'start'][0]  # get the tie start element
+            ntelm.remove (e)                        # delete start tie element
+            e = [t for t in nts.findall ('tied') if t.get ('type') == 'start'][0]   # get the tied start element
             e.tag = 'slur'                          # convert tie into slur
             slurnum = len (s.slurstack) + 1
             s.slurstack.append (slurnum)
@@ -1084,7 +1092,7 @@ class MusicXml:
             tie = E.Element ('tied', type='stop')
             addElem (nots, tie, lev + 1)
         if tstart:              # start a tie
-            s.ties[ptup] = (alter, nots, s.overlayVnum) # remember pitch tuple to stop tie and apply same alteration
+            s.ties[ptup] = (alter, nots, s.overlayVnum, nt) # remember pitch tuple to stop tie and apply same alteration
             tie = E.Element ('tied', type='start')
             if tstart.t[0] == '.-': tie.set ('line-type', 'dotted')
             addElem (nots, tie, lev + 1)
