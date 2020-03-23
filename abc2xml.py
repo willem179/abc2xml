@@ -21,7 +21,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 88
+VERSION = 89
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -939,12 +939,13 @@ class MusicXml:
             info ('duration too small: rounded to %d/%d' % (num, den))
         if n.name == 'rest' and ('Z' in n.t or 'X' in n.t):
               num, den = s.mdur         # duration of one measure
+        noMsrRest = not (n.name == 'rest' and (num, den) == s.mdur) # not a measure rest
         dvs = (4 * s.divisions * num) // den    # divisions is xml-duration of 1/4
         rdvs = dvs                      # real duration (will be 0 for chord/grace)
         num, den = simplify (num, den * 4)      # scale by 1/4 for s.typeMap
         ndot = 0
-        if num == 3: ndot = 1; den = den // 2   # look for dotted notes
-        if num == 7: ndot = 2; den = den // 4
+        if num == 3 and noMsrRest: ndot = 1; den = den // 2 # look for dotted notes
+        if num == 7 and noMsrRest: ndot = 2; den = den // 4
         nt = E.Element ('note')
         if isgrace:                     # a grace note (and possibly a chord note)
             grace = E.Element ('grace')
@@ -968,6 +969,7 @@ class MusicXml:
         if n.name == 'rest':
             if 'x' in n.t or 'X' in n.t: nt.set ('print-object', 'no')
             rest = E.Element ('rest')
+            if not noMsrRest: rest.set ('measure', 'yes')
             addElem (nt, rest, lev + 1)
         else:
             p = n.pitch.t           # get pitch elements from parsed tokens
@@ -996,7 +998,7 @@ class MusicXml:
             addElem (nt, inst, lev + 1)
             if instId not in s.midiInst: s.midiInst [instId] = (s.pid, s.vid, chan, midi, s.midprg [2], s.midprg [3]) # for instrument list in mkScorePart
         addElemT (nt, 'voice', '1', lev + 1)    # default voice, for merging later
-        addElemT (nt, 'type', xmltype, lev + 1) # add note type
+        if noMsrRest: addElemT (nt, 'type', xmltype, lev + 1) # add note type if not a measure rest
         for i in range (ndot):          # add dots
             dot = E.Element ('dot')
             addElem (nt, dot, lev + 1)
