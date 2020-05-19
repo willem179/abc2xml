@@ -21,7 +21,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 89
+VERSION = 90
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -1662,7 +1662,8 @@ class MusicXml:
     def mkScorePart (s, id, vids_p, partAttr, lev):
         def mkInst (instId, vid, midchan, midprog, midnot, vol, pan, lev):
             si = E.Element ('score-instrument', id=instId)
-            addElemT (si, 'instrument-name', partAttr.get (vid, [''])[0], lev + 2)
+            pnm = partAttr.get (vid, [''])[0]   # part name if present
+            addElemT (si, 'instrument-name', pnm or 'dummy', lev + 2)   # MuseScore needs a name
             mi = E.Element ('midi-instrument', id=instId)
             if midchan: addElemT (mi, 'midi-channel', midchan, lev + 2)
             if midprog: addElemT (mi, 'midi-program', str (int (midprog) + 1), lev + 2) # compatible with abc2midi
