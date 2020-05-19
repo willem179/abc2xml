@@ -2112,7 +2112,7 @@ def expand_abc_include (abctxt):
 
 abc_header, abc_voice, abc_scoredef, abc_percmap = abc_grammar () # compute grammars only once
 mxm = MusicXml ()               # same for instance of MusicXml
-def getXmlScores (abc_string, skip=0, num=1, rOpt=False, tOpt=False, bOpt=False): # added by David Randolph
+def getXmlScores (abc_string, skip=0, num=1, rOpt=False, bOpt=False, fOpt=False): # added by David Randolph
     xml_strings = []
     abctext = expand_abc_include (abc_string)
     fragments =  abctext.split ('X:')
@@ -2124,7 +2124,7 @@ def getXmlScores (abc_string, skip=0, num=1, rOpt=False, tOpt=False, bOpt=False)
         if itune >= skip + num: break
         tune = preamble + 'X:' + tune       # restore preamble before each tune
         try:                                # convert string abctext -> file pad/fnmNum.xml
-            score = mxm.parse (tune, rOpt, tOpt, bOpt)
+            score = mxm.parse (tune, rOpt, bOpt, fOpt)
             xml_str = fixDoctype (score)
             xml_strings.append (xml_str)
         except ParseException:
@@ -2185,7 +2185,7 @@ if __name__ == '__main__':
             continue
         abctext = readfile (fnmext)
         skip, num = options.m
-        xml_strings = getXmlScores (abctext, skip, num, options.r, options.t, options.b)
+        xml_strings = getXmlScores (abctext, skip, num, options.r, options.b, options.f)
         for itune, xmldoc in enumerate (xml_strings):
             fnmNum = '%s%02d' % (fnm, itune + 1) if len (xml_strings) > 1 else fnm
             writefile (pad, fnmNum, xmldoc, options.mxl, options.t)
