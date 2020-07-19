@@ -21,7 +21,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 90
+VERSION = 91
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -820,7 +820,7 @@ class MusicXml:
         s.pageFmtCmd = []   # set by command line option -p
         s.reset ()
     def reset (s, fOpt=False):
-        s.divisions = 120   # xml duration of 1/4 note
+        s.divisions = 2520  # xml duration of 1/4 note, 2^3 * 3^2 * 5 * 7 => 5,7,9 tuplets
         s.ties = {}         # {abc pitch tuple -> alteration} for all open ties
         s.slurstack = []    # stack of open slur numbers
         s.slurbeg = []      # type of slurs to start (when slurs are detected at element-level)
@@ -2050,6 +2050,9 @@ def decodeInput (data_string):
     info ('decoded from %s' % enc)
     return unicode_string
 
+def ggd (a, b): # greatest common divisor
+    return a if b == 0 else ggd (b, a % b)
+
 xmlVersion = "<?xml version='1.0' encoding='utf-8'?>"    
 def fixDoctype (elem):
     if python3: xs = E.tostring (elem, encoding='unicode')  # writing to file will auto-encode to utf-8
@@ -2126,6 +2129,11 @@ def getXmlScores (abc_string, skip=0, num=1, rOpt=False, bOpt=False, fOpt=False)
         tune = preamble + 'X:' + tune       # restore preamble before each tune
         try:                                # convert string abctext -> file pad/fnmNum.xml
             score = mxm.parse (tune, rOpt, bOpt, fOpt)
+            ds = list (score.iter ('duration')) # need to iterate twice
+            ss = [int (d.text) for d in ds]
+            deler = reduce (ggd, ss + [21]) # greatest common divisor of all durations
+            for i, d in enumerate (ds): d.text = str (ss [i] / deler)
+            for d in score.iter ('divisions'): d.text = str (int (d.text) / deler)
             xml_str = fixDoctype (score)
             xml_strings.append (xml_str)
         except ParseException:
