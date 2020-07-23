@@ -13,6 +13,7 @@ without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
 See the Lesser GNU General Public License for more details. <http://www.gnu.org/licenses/lgpl.html>.
 '''
 
+from functools import reduce
 from pyparsing import Word, OneOrMore, Optional, Literal, NotAny, MatchFirst
 from pyparsing import Group, oneOf, Suppress, ZeroOrMore, Combine, FollowedBy
 from pyparsing import srange, CharsNotIn, StringEnd, LineEnd, White, Regex
@@ -21,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 91
+VERSION = 92
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -78,7 +79,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     part_seq = OneOrMore (part | Suppress ('|'))
     brace_gr = Suppress ('{') + part_seq + Suppress ('}')
     bracket_gr = Suppress ('[') + part_seq + Suppress (']')
-    part << MatchFirst (simple_part | grand_staff | brace_gr | bracket_gr | Suppress ('|'))
+    part <<= MatchFirst (simple_part | grand_staff | brace_gr | bracket_gr | Suppress ('|'))
     abc_scoredef = Suppress (oneOf ('staves score')) + OneOrMore (part)
 
     #----------------------------------------
@@ -146,7 +147,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
 
     acciaccatura    = Literal ('/')
     grace_stem      = Optional (decorations) + stem
-    grace_notes     << Group (Suppress ('{') + Optional (acciaccatura) + OneOrMore (grace_stem) + Suppress ('}'))
+    grace_notes     <<= Group (Suppress ('{') + Optional (acciaccatura) + OneOrMore (grace_stem) + Suppress ('}'))
 
     text_expression  = Optional (oneOf ('^ _ < > @'), '^') + Optional (CharsNotIn ('"'), "")
     chord_accidental = oneOf ('# b =')
@@ -423,7 +424,7 @@ def compChordTab ():    # avoid some typing work: returns mapping constant {ABC 
 
 def addElem (parent, child, level):
     indent = 2
-    chldrn = parent.getchildren ()
+    chldrn = list (parent)
     if chldrn:
         chldrn[-1].tail += indent * ' '
     else:
@@ -603,7 +604,7 @@ def mergeMeasure (m1, m2, slur_offset, voice_offset, rOpt, is_grand=0):
                 if n.find ('grace') == None and n.find ('chord') == None)
     dur1 -= sum (int (b.text) for b in m1.findall ('backup/duration'))
     nns, es = 0, []             # nns = number of real notes in m2
-    for e in m2.getchildren (): # scan all elements of m2
+    for e in list (m2): # scan all elements of m2
         if e.tag == 'attributes':
             if not is_grand: continue # no attribute merging for normal voices
             else: nns += 1       # but we do merge (clef) attributes for a grand staff
@@ -622,11 +623,11 @@ def mergePartList (parts, rOpt, is_grand=0):    # merge parts, make grand staff 
     def delAttrs (part):                # for the time being we only keep clef attributes
         xs = [(m, e) for m in part.findall ('measure') for e in m.findall ('attributes')]
         for m, e in xs:
-            for c in e.getchildren ():
+            for c in list (e):
                 if c.tag == 'clef': continue    # keep clef attribute
                 if c.tag == 'staff-details': continue    # keep staff-details attribute
                 e.remove (c)                    # delete all other attrinutes for higher staff numbers
-            if len (e.getchildren ()) == 0: m.remove (e)    # remove empty attributes element
+            if len (list (e)) == 0: m.remove (e)    # remove empty attributes element
 
     p1 = parts[0]
     for p2 in parts[1:]:
@@ -661,7 +662,7 @@ def mergeParts (parts, vids, staves, rOpt, is_grand=0):
 def mergePartMeasure (part, msre, ovrlaynum, rOpt):         # merge msre into last measure of part, only for overlays
     slurs = part.findall ('measure/note/notations/slur')    # find highest slur num in part
     slur_max = max ([int (slr.get ('number')) for slr in slurs] + [0])
-    last_msre = part.getchildren ()[-1] # last measure in part
+    last_msre = list (part)[-1] # last measure in part
     mergeMeasure (last_msre, msre, slur_max, ovrlaynum, rOpt) # voice offset = s.overlayVNum
 
 def setFristVoiceNameFromGroup (vids, vdefs): # vids = [vid], vdef = {vid -> (name, subname, voicedef)}
@@ -1137,7 +1138,7 @@ class MusicXml:
             if ',' in stp: ntn.set ('placement', 'below')
             if "'" in stp: ntn.set ('placement', 'above')
             addElem (nots, ntn, lev + 1)            
-        if nots.getchildren() != []:    # only add notations if not empty
+        if list (nots) != []:    # only add notations if not empty
             addElem (nt, nots, lev)
 
     def doArticulations (s, nt, nots, arts, lev):
@@ -2132,8 +2133,8 @@ def getXmlScores (abc_string, skip=0, num=1, rOpt=False, bOpt=False, fOpt=False)
             ds = list (score.iter ('duration')) # need to iterate twice
             ss = [int (d.text) for d in ds]
             deler = reduce (ggd, ss + [21]) # greatest common divisor of all durations
-            for i, d in enumerate (ds): d.text = str (ss [i] / deler)
-            for d in score.iter ('divisions'): d.text = str (int (d.text) / deler)
+            for i, d in enumerate (ds): d.text = str (ss [i] // deler)
+            for d in score.iter ('divisions'): d.text = str (int (d.text) // deler)
             xml_str = fixDoctype (score)
             xml_strings.append (xml_str)
         except ParseException:
