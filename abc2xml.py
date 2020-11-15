@@ -3,7 +3,7 @@
 '''
 Copyright (C) 2012-2018: Willem G. Vree
 Contributions: Nils Liberg, Nicolas Froment, Norman Schmidt, Reinier Maliepaard, Martin Tarenskeen,
-               Paul Villiger, Alexander Scheutzow, Herbert Schneider, David Randolph
+               Paul Villiger, Alexander Scheutzow, Herbert Schneider, David Randolph, Michael Strasser
 
 This program is free software; you can redistribute it and/or modify it under the terms of the
 Lesser GNU General Public License as published by the Free Software Foundation;
@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 92
+VERSION = 93
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -844,6 +844,7 @@ class MusicXml:
         s.lyrdash = {}      # {lyric number -> 1 if dash between syllables}
         s.usrSyms = s.uSyms # user defined symbols
         s.prevNote = None   # xml element of previous beamed note to correct beams (start, continue)
+        s.prevLyric = {}    # xml element of previous lyric to add/correct extend type (start, continue)
         s.grcbbrk = False   # remember any bbrk in a grace sequence
         s.linebrk = 0       # 1 if next measure should start with a line break
         s.nextdecos = []    # decorations for the next note
@@ -1035,6 +1036,7 @@ class MusicXml:
         if hasStem: s.doBeams (n, nt, den, lev + 1)   # no stems -> no beams in a tab staff
         s.doNotations (n, decos, ptup, alter, tupnotation, tstop, nt, lev + 1)
         if n.objs: s.doLyr (n, nt, lev + 1)
+        else: s.prevLyric = {}   # clear on note without lyrics
         return nt
 
     def cmpNormType (s, rdvs, lev): # compute the normal-type of a tuplet (only needed for Finale)
@@ -1198,21 +1200,33 @@ class MusicXml:
 
     def doLyr (s, n, nt, lev):
         for i, lyrobj in enumerate (n.objs):
-            if lyrobj.name != 'syl': continue
-            dash = len (lyrobj.t) == 2
-            if dash:
-                if i in s.lyrdash:  type = 'middle'
-                else:               type = 'begin'; s.lyrdash [i] = 1
-            else:
-                if i in s.lyrdash:  type = 'end';   del s.lyrdash [i]
-                else:               type = 'single'
             lyrel = E.Element ('lyric', number = str (i + 1))
+            if lyrobj.name == 'syl':
+                dash = len (lyrobj.t) == 2
+                if dash:
+                    if i in s.lyrdash:  type = 'middle'
+                    else:               type = 'begin'; s.lyrdash [i] = 1
+                else:
+                    if i in s.lyrdash:  type = 'end';   del s.lyrdash [i]
+                    else:               type = 'single'
+                addElemT (lyrel, 'syllabic', type, lev + 1)
+                txt = lyrobj.t[0]                       # the syllabe
+                txt = re.sub (r'(?<!\\)~', ' ', txt)    # replace ~ by space when not escaped (preceded by \)
+                txt = re.sub (r'\\(.)', r'\1', txt)     # replace all escaped characters by themselves (for the time being)
+                addElemT (lyrel, 'text', txt, lev + 1)
+            elif lyrobj.name == 'ext' and i in s.prevLyric:
+                pext = s.prevLyric [i].find ('extend')  # identify previous extend
+                if pext == None:
+                    ext = E.Element ('extend', type = 'start')
+                    addElem (s.prevLyric [i], ext, lev + 1)
+                elif pext.get('type') == 'stop':        # subsequent extend: stop -> continue
+                    pext.set ('type', 'continue')
+                ext = E.Element ('extend', type = 'stop')   # always stop on current extend
+                addElem (lyrel, ext, lev + 1)
+            elif lyrobj.name == 'ext': info ('lyric extend error'); continue
+            else: continue          # skip other lyric elements or errors
             addElem (nt, lyrel, lev)
-            addElemT (lyrel, 'syllabic', type, lev + 1)
-            txt = lyrobj.t[0]                       # the syllabe
-            txt = re.sub (r'(?<!\\)~', ' ', txt)    # replace ~ by space when not escaped (preceded by \)
-            txt = re.sub (r'\\(.)', r'\1', txt)     # replace all escaped characters by themselves (for the time being)
-            addElemT (lyrel, 'text', txt, lev + 1)
+            s.prevLyric [i] = lyrel # for extension (melisma) on the next note
 
     def doBeams (s, n, nt, den, lev):
         if hasattr (n, 'chord') or hasattr (n, 'grace'):
