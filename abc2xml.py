@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 93
+VERSION = 94
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -158,7 +158,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     elevn            = oneOf ('11 ma11 M11 maj11 Maj11 mi11 m11')
     suspended        = oneOf ('sus sus2 sus4')
     chord_degree     = Combine (Optional (chord_accidental) + oneOf ('2 4 5 6 7 9 11 13'))
-    chord_kind       = Optional (seventh | sixth | ninth | elevn | triad, '_') + Optional (suspended)
+    chord_kind       = Optional (seventh | sixth | ninth | elevn | triad) + Optional (suspended)
     chord_root       = oneOf ('C D E F G A B') + Optional (chord_accidental)
     chord_bass       = oneOf ('C D E F G A B') + Optional (chord_accidental) # needs a different parse action
     chordsym         = chord_root + chord_kind + ZeroOrMore (chord_degree) + Optional (Suppress ('/') + chord_bass)
@@ -420,7 +420,8 @@ def compChordTab ():    # avoid some typing work: returns mapping constant {ABC 
     sixth   = zip ('6 ma6 M6 mi6 m6'.split (), [maj+ch6, maj+ch6, maj+ch6, min+ch6, min+ch6])
     ninth   = zip ('9 ma9 M9 maj9 Maj9 mi9 m9'.split (), [dom+ch9, maj+ch9, maj+ch9, maj+ch9, maj+ch9, min+ch9, min+ch9])
     elevn   = zip ('11 ma11 M11 maj11 Maj11 mi11 m11'.split (), [dom+ch11, maj+ch11, maj+ch11, maj+ch11, maj+ch11, min+ch11, min+ch11])
-    return dict (list (triad) + list (seventh) + list (sixth) + list (ninth) + list (elevn))
+    sus     = zip ('sus sus4 sus2'.split (), ['suspended-fourth', 'suspended-fourth', 'suspended-second'])
+    return dict (list (triad) + list (seventh) + list (sixth) + list (ninth) + list (elevn) + list (sus))
 
 def addElem (parent, child, level):
     indent = 2
@@ -1549,7 +1550,7 @@ class MusicXml:
         addElem (chord, root, lev + 1)
         addElemT (root, 'root-step', rnt[0], lev + 2)
         if len (rnt) == 2: addElemT (root, 'root-alter', alterMap [rnt[1]], lev + 2)
-        kind = s.chordTab.get (sym.kind.t[0], 'major')
+        kind = s.chordTab.get (sym.kind.t[0], 'major') if sym.kind.t else 'major'
         addElemT (chord, 'kind', kind, lev + 1)
         if hasattr (sym, 'bass'):
             bnt = sym.bass.t
