@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 94
+VERSION = 95
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -1614,8 +1614,9 @@ class MusicXml:
                     s.mkBarline (maat, 'right', lev + 1, style='light-heavy')
                 elif bar[0] == '&': overlay = 1
             elif x.name == 'tup':
-                if len (x.t) == 3:  n, into, nts = x.t
-                else:               n, into, nts = x.t[0], 0, 0
+                if   len (x.t) == 3: n, into, nts = x.t
+                elif len (x.t) == 2: n, into, nts = x.t + [0]
+                else:                n, into, nts = x.t[0], 0, 0
                 if into == 0: into = 3 if n in [2,4,8] else 2
                 if nts == 0: nts = n
                 s.tmnum, s.tmden, s.ntup = n, into, nts
