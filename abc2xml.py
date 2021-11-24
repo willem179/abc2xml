@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 96
+VERSION = 97
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -31,11 +31,13 @@ if python3:
     list_type = list
     str_type = str
     uni_type = str
+    stdin = sys.stdin.buffer   # read binary!
 else:
     int_type = types.IntType
     list_type = types.ListType
     str_type = types.StringTypes
     uni_type = types.UnicodeType
+    stdin = sys.stdin
 
 def info (s, warn=1):
     x = (warn and '-- ' or '') + s
@@ -2121,7 +2123,8 @@ def writefile (pad, fnm, fnmNum, xmldoc, mxlOpt, tOpt=False):
 
 def readfile (fnmext, errmsg='read error: '):
     try:
-        fobj = open (fnmext, 'rb')
+        if fnmext == '-.abc': fobj = stdin  # see python2/3 differences
+        else: fobj = open (fnmext, 'rb')
         encoded_data = fobj.read ()
         fobj.close ()
         return encoded_data if type (encoded_data) == uni_type else decodeInput (encoded_data)
@@ -2208,10 +2211,12 @@ if __name__ == '__main__':
         if tag not in mxm.metaTypes: parser.error ('--meta: tag %s is no valid XML creator type' % tag)
         mxm.metaMap [field] = tag
     fnmext_list = []
-    for i in args: fnmext_list += glob (i)
+    for i in args:
+        if i == '-': fnmext_list.append ('-.abc')   # represents standard input
+        else:        fnmext_list += glob (i)
     if not fnmext_list: parser.error ('none of the input files exist')
     t_start = time.time ()
-    for X, fnmext in enumerate (fnmext_list):
+    for fnmext in fnmext_list:
         fnm, ext = os.path.splitext (fnmext)
         if ext.lower () not in ('.abc'):
             info ('skipped input file %s, it should have extension .abc' % fnmext)
