@@ -669,6 +669,12 @@ def mergePartMeasure (part, msre, ovrlaynum, rOpt): # merge msre into last measu
     last_msre = list (part)[-1] # last measure in part
     mergeMeasure (last_msre, msre, slur_offset, ovrlaynum, rOpt) # voice offset = s.overlayVNum
 
+def pushSlur (boogStapel, stem):
+    if stem not in boogStapel: boogStapel [stem] = [] # initialize slurstack for stem
+    boognum = sum (map (len, boogStapel.values ())) + 1  # number of open slurs in all (overlay) voices
+    boogStapel [stem].append (boognum)
+    return boognum
+
 def setFristVoiceNameFromGroup (vids, vdefs): # vids = [vid], vdef = {vid -> (name, subname, voicedef)}
     vids = [v for v in vids if v in vdefs]  # only consider defined voices
     if not vids: return vdefs
@@ -827,7 +833,7 @@ class MusicXml:
     def reset (s, fOpt=False):
         s.divisions = 2520  # xml duration of 1/4 note, 2^3 * 3^2 * 5 * 7 => 5,7,9 tuplets
         s.ties = {}         # {abc pitch tuple -> alteration} for all open ties
-        s.slurstack = []    # stack of open slur numbers
+        s.slurstack = {}    # stack of open slur numbers per (overlay) voice
         s.slurbeg = []      # type of slurs to start (when slurs are detected at element-level)
         s.tmnum = 0         # time modification, numerator
         s.tmden = 0         # time modification, denominator
@@ -1060,6 +1066,7 @@ class MusicXml:
     def doNotations (s, n, decos, ptup, alter, tupnotation, tstop, nt, lev):
         slurs = getattr (n, 'slurs', 0) # slur ends
         pts = getattr (n, 'pitches', [])            # all chord notes available in the first note
+        ov = s.overlayVnum                          # current overlay voice number (0 for the main voice)
         if pts:                                     # make list of pitches in chord: [(pitch, octave), ..]
             if type (pts.pitch) == pObj: pts = [pts.pitch]      # chord with one note
             else: pts = [tuple (p.t[-2:]) for p in pts.pitch]   # normal chord
@@ -1075,8 +1082,7 @@ class MusicXml:
             ntelm.remove (e)                        # delete start tie element
             e = [t for t in nts.findall ('tied') if t.get ('type') == 'start'][0]   # get the tied start element
             e.tag = 'slur'                          # convert tie into slur
-            slurnum = len (s.slurstack) + 1
-            s.slurstack.append (slurnum)
+            slurnum = pushSlur (s.slurstack, ov)
             e.set ('number', str (slurnum))
             if slurs: slurs.t.append (')')          # close slur on this note
             else: slurs = pObj ('slurs', [')'])
@@ -1131,14 +1137,13 @@ class MusicXml:
                 if rest: info ('unhandled note decorations: %s' % rest)
         if slurs:           # these are only slur endings
             for d in slurs.t:           # slurs to be closed on this note
-                if not s.slurstack: break    # no more open old slurs
-                slurnum = s.slurstack.pop ()
+                if not s.slurstack.get (ov, 0): break    # no more open old slurs for this (overlay) voice
+                slurnum = s.slurstack [ov].pop ()
                 slur = E.Element ('slur', number='%d' % slurnum, type='stop')
                 addElem (nots, slur, lev + 1)
         while s.slurbeg:    # create slurs beginning on this note
             stp = s.slurbeg.pop (0)
-            slurnum = len (s.slurstack) + 1
-            s.slurstack.append (slurnum)
+            slurnum = pushSlur (s.slurstack, ov)
             ntn = E.Element ('slur', number='%d' % slurnum, type='start')
             if '.' in stp: ntn.set ('line-type', 'dotted')
             if ',' in stp: ntn.set ('placement', 'below')
@@ -1649,7 +1654,7 @@ class MusicXml:
         return maat, overlay
 
     def mkPart (s, maten, id, lev, attrs, nstaves, rOpt):
-        s.slurstack = []
+        s.slurstack = {}
         s.glisnum = 0;          # xml number attribute for glissandos
         s.slidenum = 0;         # xml number attribute for slides
         s.unitLcur = s.unitL    # set the default unit length at begin of each voice
