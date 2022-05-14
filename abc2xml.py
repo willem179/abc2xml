@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 98
+VERSION = 99
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -591,7 +591,7 @@ def splitHeaderVoices (abctext):
         voices.append ((id, voice))
     return header, voices
 
-def mergeMeasure (m1, m2, slur_offset, voice_offset, rOpt, is_grand=0):
+def mergeMeasure (m1, m2, slur_offset, voice_offset, rOpt, is_grand=0, is_overlay=0):
     slurs = m2.findall ('note/notations/slur')
     for slr in slurs:
         slrnum = int (slr.get ('number')) + slur_offset 
@@ -608,13 +608,14 @@ def mergeMeasure (m1, m2, slur_offset, voice_offset, rOpt, is_grand=0):
     dur1 = sum (int (n.find ('duration').text) for n in ns
                 if n.find ('grace') == None and n.find ('chord') == None)
     dur1 -= sum (int (b.text) for b in m1.findall ('backup/duration'))
-    nns, es = 0, []             # nns = number of real notes in m2
+    repbar, nns, es = 0, 0, []  # nns = number of real notes in m2
     for e in list (m2): # scan all elements of m2
         if e.tag == 'attributes':
             if not is_grand: continue # no attribute merging for normal voices
-            else: nns += 1       # but we do merge (clef) attributes for a grand staff
+            else: nns += 1      # but we do merge (clef) attributes for a grand staff
         if e.tag == 'print': continue
         if e.tag == 'note' and (rOpt or e.find ('rest') == None): nns += 1
+        if e.tag == 'barline' and e.find ('repeat') != None: repbar = e;
         es.append (e)           # buffer elements to be merged
     if nns > 0:                 # only merge if m2 contains any real notes
         if dur1 > 0:            # only insert backup if duration of m1 > 0
@@ -622,6 +623,7 @@ def mergeMeasure (m1, m2, slur_offset, voice_offset, rOpt, is_grand=0):
             addElem (m1, b, level=3)
             addElemT (b, 'duration', str (dur1), level=4)
         for e in es: addElem (m1, e, level=3)   # merge buffered elements of m2
+    elif is_overlay and repbar: addElem (m1, repbar, level=3)   # merge repeat in empty overlay
 
 def mergePartList (parts, rOpt, is_grand=0):    # merge parts, make grand staff when is_grand true
 
@@ -667,7 +669,7 @@ def mergeParts (parts, vids, staves, rOpt, is_grand=0):
 def mergePartMeasure (part, msre, ovrlaynum, rOpt): # merge msre into last measure of part, only for overlays
     slur_offset = 0;    # slur numbers determined by the slurstack size (as in a single voice)
     last_msre = list (part)[-1] # last measure in part
-    mergeMeasure (last_msre, msre, slur_offset, ovrlaynum, rOpt) # voice offset = s.overlayVNum
+    mergeMeasure (last_msre, msre, slur_offset, ovrlaynum, rOpt, is_overlay=1) # voice offset = s.overlayVNum
 
 def pushSlur (boogStapel, stem):
     if stem not in boogStapel: boogStapel [stem] = [] # initialize slurstack for stem
