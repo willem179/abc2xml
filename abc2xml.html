@@ -52,9 +52,9 @@ only play back is transposed, not notation.</li>
 
 <h3>Usage:</h3>
 <p>When you have Python installed:</p>
-<pre class="indent">> python abc2xml.py [-h] [-r] [-t] [-b] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] [--meta MAP] file1 [file2 ...]</pre>
+<pre class="indent">> python abc2xml.py [-h] [-r] [-t] [-b] [-f] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] [--meta MAP] file1 [file2 ...]</pre>
 <p>When you use the Win32 executable:</p>
-<pre class="indent">> abc2xml.exe [-h] [-r] [-t] [-b] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] [--meta MAP] file1 [file2 ...]</pre>
+<pre class="indent">> abc2xml.exe [-h] [-r] [-t] [-b] [-f] [-m SKIP NUM] [-o DIR] [-p PFMT] [-z MODE] [--meta MAP] file1 [file2 ...]</pre>
 <p>Translates all .abc files in the file list to MusicXML. Output goes to stdout unless the -o option
 is given. Wildcards in file names are expanded.</p>
 <ul>
@@ -100,12 +100,22 @@ allocation to the score editor that reads the XML file. The current allocation a
 very simple and will produce unplayable results in many cases. Explicit string numbers (finger decorations) can be added
 to the ABC code to get correct results. See <a href="#tab">tablature paragraph</a> and
 <a href="https://wim.vree.org/js2/tabDrumDoc.html">tutorial</a>.</li>
+<li>Option <b>-</b> A single minus <b>-</b> in stead of an input file name will make <em>abc2xml</em> read from standard input.
+For example (Linux):
+<pre>&gt; cat test.abc | abc2xml.py -o. -</pre>
+does the same as
+<pre>&gt; abc2xml.py -o. test.abc</pre>
+
+</li>
 </ul>
 <h3>Download</h3>
 <p>The python script: <a href="abc2xml.py-VERSION.zip">abc2xml.py-VERSION.zip</a>
 (the <a href="abc2xml_changelog.html">change log</a>)
 </p><p>Stand alone win32 executable: <a href="abc2xml.exe-VERSION.zip">abc2xml.exe-VERSION.zip</a>
 </p>
+<p>Blechtrottel.net has developed
+<a href="https://blechtrottel.net/en/abc2xmlgui.html"><em>abc2xmlGUI</em></a>,
+a graphical user interface for both <em>abc2xml</em> and <em>xml2abc</em>.</p>
 
 <a id="ext"><h3>Non standard additions:</h3></a>
 <ul>
