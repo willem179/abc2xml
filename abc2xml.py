@@ -97,13 +97,13 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     # ABC lyric lines (white space sensitive)
     #----------------------------------------
 
-    skip_note   = oneOf ('* - ~')
+    skip_note   = oneOf ('* -')
     extend_note = Literal ('_')
     measure_end = Literal ('|')
-    syl_str     = CharsNotIn ('*~-_| \t\n\\]')
+    syl_str     = CharsNotIn ('*-_| \t\n\\]')
     syl_chars   = Combine (OneOrMore (syl_str | Regex (r'\\.')))
     white       = Word (' \t')
-    syllable    = Combine (Optional ('~') + syl_chars + ZeroOrMore (Literal ('~') + syl_chars)) + Optional ('-')
+    syllable    = syl_chars + Optional ('-')
     lyr_elem    = (syllable | skip_note | extend_note | measure_end) + Optional (white).suppress ()
     lyr_line    = Optional (white).suppress () + ZeroOrMore (lyr_elem)
     
