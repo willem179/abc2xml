@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 101
+VERSION = 104
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -1314,6 +1314,7 @@ class MusicXml:
             elif d in ['/-','//-','///-','////-']:  # duplet tremolo sequence
                 s.tmnum, s.tmden, s.ntup, s.trem, s.intrem = 2, 1, 2, len (d) - 1, 1
             elif d in ['/','//','///']: s.trem = - len (d)  # single note tremolo
+            elif d == 'rbstop': s.rbStop = 1;   # sluit een open volta aan het eind van de maat
             else: s.nextdecos.append (d)    # keep annotation for the next note
 
     def doFields (s, maat, fieldmap, lev):
@@ -1595,6 +1596,7 @@ class MusicXml:
         s.msreAlts = {}
         s.ntup, s.trem, s.intrem = -1, 0, 0
         s.acciatura = 0 # next grace element gets acciatura attribute
+        s.rbStop = 0    # sluit een open volta aan het eind van de maat
         overlay = 0
         maat = E.Element ('measure', number = str(i))
         if fieldmap: s.doFields (maat, fieldmap, lev + 1)
@@ -1629,6 +1631,8 @@ class MusicXml:
                     s.mkBarline (maat, 'right', lev + 1, style='none')
                 elif '[' in bar or ']' in bar:
                     s.mkBarline (maat, 'right', lev + 1, style='light-heavy')
+                elif bar == '|' and s.rbStop:   # normale barline hoeft niet, behalve om een volta te stoppen
+                    s.mkBarline (maat, 'right', lev + 1, style='regular')
                 elif bar[0] == '&': overlay = 1
             elif x.name == 'tup':
                 if   len (x.t) == 3: n, into, nts = x.t
