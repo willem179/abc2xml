@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 104
+VERSION = 105
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -2169,7 +2169,7 @@ def getXmlScores (abc_string, skip=0, num=1, rOpt=False, bOpt=False, fOpt=False)
 def getXmlDocs (abc_string, skip=0, num=1, rOpt=False, bOpt=False, fOpt=False): # added by David Randolph
     xml_docs = []
     abctext = expand_abc_include (abc_string)
-    fragments = re.split ('^\s*X:', abctext, flags=re.M)
+    fragments = re.split (r'^\s*X:', abctext, flags=re.M)
     preamble = fragments [0]    # tunes can be preceeded by formatting instructions
     tunes = fragments[1:]
     if not tunes and preamble: tunes, preamble = ['1\n' + preamble], ''  # tune without X:
