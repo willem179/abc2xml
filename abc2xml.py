@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # coding=latin-1
 '''
-Copyright (C) 2012-2018: Willem G. Vree
+Copyright (C) 2012-2025: Willem G. Vree
 Contributions: Nils Liberg, Nicolas Froment, Norman Schmidt, Reinier Maliepaard, Martin Tarenskeen,
                Paul Villiger, Alexander Scheutzow, Herbert Schneider, David Randolph, Michael Strasser
 
@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 105
+VERSION = 106
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -128,7 +128,8 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     octave  = octaveHigh | octaveLow
 
     basenote = oneOf ('C D E F G A B c d e f g a b y')  # includes spacer for parse efficiency
-    accidental = oneOf ('^^ __ ^ _ =')
+    alteration = Optional (Word (nums), '0') + Optional (Word ('/'), '') +  Optional (Word (nums), '2')
+    accidental = oneOf ('^^ __ ^ _ =') + alteration
     rest_sym  = oneOf ('x X z Z')
     slur_beg = oneOf ("( (, (' .( .(, .('") + ~Word (nums)    # no tuplet_start
     slur_ends = OneOrMore (oneOf (') .)'))
@@ -209,6 +210,8 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     midi = (Literal ('*') | number | pitchg | percid)
     nhd = Optional (Combine (percid + Optional ('+')), '')
     perc_wsp = Literal ('percmap') + w3 + pitchg + w3 + Optional (stepg, '*') + w3 + Optional (midi, '*') + w3 + nhd
+
+    accidental.setParseAction (alterAction) # parse actions must be set before calling leaveWhitespace
     abc_percmap = perc_wsp.leaveWhitespace ()
 
     #----------------------------------------------------------------
@@ -310,6 +313,16 @@ def noteActn (line, loc, t):    # detect beambreak between previous and current 
 def restActn (line, loc, t):    # detect beambreak between previous and current note/rest
     detectBeamBreak (line, loc, t)  # adds beambreak to parse result t as side effect
     return pObj ('rest', t)
+
+def alterAction (t):    # accidental, teller, slashes, noemer
+    nsl = len (t[2])    # number of slashes
+    if nsl == 0:        # no slash
+        if t[1] == '0': return t[0] # ^C
+        else: return t[0], t[1]     # ^2C
+    else:
+        d = str (int (t[3]) << (nsl - 1))   # ^2/3C
+        return t[0], t[1].replace ('0','1') + '_' + d   #2//
+    return t[0]
 
 def errorWarn (line, loc, t):   # warning for misplaced symbols and skip them
     if not t[0]: return []      # only warn if catched string not empty
