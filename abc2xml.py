@@ -205,7 +205,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     w3 = Optional (white2)
     percid = Word (alphanums + '-')
     step = basenote + Optional (octave, 0)
-    pitchg = Group (Optional (accidental, '') + step + FollowedBy (white2))
+    pitchg = Group (Optional (accidental, ('','')) + step + FollowedBy (white2))
     stepg = Group (step + FollowedBy (white2)) | Literal ('*')
     midi = (Literal ('*') | number | pitchg | percid)
     nhd = Optional (Combine (percid + Optional ('+')), '')
@@ -317,12 +317,12 @@ def restActn (line, loc, t):    # detect beambreak between previous and current 
 def alterAction (t):    # accidental, teller, slashes, noemer
     nsl = len (t[2])    # number of slashes
     if nsl == 0:        # no slash
-        if t[1] == '0': return t[0] # ^C
-        else: return t[0], t[1]     # ^2C
+        if t[1] == '0': return t[0], '' # ^C
+        else: return t[0], t[1]         # ^2C
     else:
         d = str (int (t[3]) << (nsl - 1))   # ^2/3C
         return t[0], t[1].replace ('0','1') + '_' + d   #2//
-    return t[0]
+    return t[0], ''
 
 def errorWarn (line, loc, t):   # warning for misplaced symbols and skip them
     if not t[0]: return []      # only warn if catched string not empty
@@ -384,7 +384,7 @@ def ptc2midi (n):       # convert parsed pitch attribute to a midi number
     pt = getattr (n, 'pitch', '')
     if pt:
         p = pt.t
-        if len (p) == 3: acc, step, oct = p
+        if len (p) == 3: (acc, falt), step, oct = p
         else:       acc = ''; step, oct = p
         nUp = step.upper ()
         oct = (4 if nUp == step else 5) + int (oct)
@@ -1009,7 +1009,7 @@ class MusicXml:
             addElem (nt, rest, lev + 1)
         else:
             p = n.pitch.t           # get pitch elements from parsed tokens
-            if len (p) == 3:    acc, step, oct = p
+            if len (p) == 3:    (acc, falt), step, oct = p
             else:               step, oct = p
             pitch, alter, midi, notehead = s.mkPitch (acc, step, oct, lev + 1)
             if midi: acc = ''       # erase accidental for percussion notes
@@ -1787,10 +1787,10 @@ class MusicXml:
                 oct = (4 if step.upper() == step else 5) + int (oct)
                 return oct * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (step.upper())] + {'^':1,'_':-1,'=':0}.get (acc, 0) + 12
             p0, p1, p2, p3, p4 = abc_percmap.parseString (x).asList ()  # percmap, abc-note, display-step, midi, note-head
-            acc, astep, aoct = p1
+            (acc, falt), astep, aoct = p1
             nstep, noct = (astep, aoct) if p2 == '*' else p2
             if p3 == '*':                           midi = str (midiVal (acc, astep, aoct))
-            elif isinstance (p3, list_type):        midi = str (midiVal (p3[0], p3[1], p3[2]))
+            elif isinstance (p3, list_type):        midi = str (midiVal (p3[0][0], p3[1], p3[2]))
             elif isinstance (p3, int_type):         midi = str (p3)
             else:                                   midi = getMidNum (p3.lower ())
             head = re.sub (r'(.)-([^x])', r'\1 \2', p4) # convert abc note head names to xml
