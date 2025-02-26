@@ -29,12 +29,14 @@ lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
 if python3:
     int_type = int
     list_type = list
+    tuple_type = tuple
     str_type = str
     uni_type = str
     stdin = sys.stdin.buffer if sys.stdin else None  # read binary if stdin available!
 else:
     int_type = types.IntType
     list_type = types.ListType
+    tuple_type = types.TupleType
     str_type = types.StringTypes
     uni_type = types.UnicodeType
     stdin = sys.stdin
@@ -69,13 +71,23 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     field_str = Regex (r'[^]]*')  # match anything until end of field
     field_str.setParseAction (lambda t: t[0].strip ())  # and strip spacing
 
+    basenote = oneOf ('C D E F G A B c d e f g a b y')  # includes spacer for parse efficiency
+    alteration = Optional (Word (nums), '0') + Optional (Word ('/'), '') +  Optional (Word (nums), '2')
+    accidental = oneOf ('^^ __ ^ _ =') + alteration
+    mode = oneOf ('m min maj mix dor phr lyd loc', caseless=True) + Suppress (Optional (Word ('rianolydyg')))
+    keydef = Combine (oneOf ('A B C D E F G') + Optional (oneOf ('# b'))) + Optional (mode)
+    acc_list = Suppress (Optional (Literal ('exp'))) + OneOrMore (accidental + basenote)
+    key_field = keydef + Optional (acc_list)
+    clef_field = Suppress (Optional ('clef=')) + oneOf ('treble bass tenor alto perc none')
+
     userdef_symbol  = Word (srange ('[H-Wh-w~]'), exact=1)
-    fieldId = oneOf ('K L M Q P I T C O A Z N G H R B D F S E r Y') # info fields
+    fieldId = oneOf ('L M Q P I T C O A Z N G H R B D F S E r Y') # info fields
     X_field = Literal ('X') + Suppress (':') + field_str
     U_field = Literal ('U') + Suppress (':') + b2 + Optional (userdef_symbol, 'H') + b3 + Suppress ('=') + field_str
     V_field = Literal ('V') + Suppress (':') + Word (alphanums + '_') + field_str
+    K_field = Literal ('K') + Suppress (':') + Optional (key_field) + Optional (clef_field) + field_str
     inf_fld = fieldId + Suppress (':') + field_str
-    ifield = Suppress ('[') + (X_field | U_field | V_field | inf_fld) + Suppress (']')
+    ifield = Suppress ('[') + (X_field | U_field | V_field | K_field | inf_fld) + Suppress (']')
     abc_header = OneOrMore (ifield) + StringEnd ()
 
     #---------------------------------------------------------------------------------
@@ -117,7 +129,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     # ABC voice (not white space sensitive, beams detected in note/rest parse actions)
     #---------------------------------------------------------------------------------
 
-    inline_field =  Suppress ('[') + (inf_fld | U_field | V_field) + Suppress (']')
+    inline_field =  Suppress ('[') + (inf_fld | U_field | V_field | K_field) + Suppress (']')
     lyr_fld = Suppress ('[') + Suppress ('w') + Suppress (':') + lyr_line_wsp + Suppress (']')  # lyric line
     lyr_blk = OneOrMore (lyr_fld)       # verses
     fld_or_lyr = inline_field | lyr_blk # inline field or block of lyric verses
@@ -127,9 +139,6 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     octaveLow = OneOrMore (',').setParseAction (lambda t: -len(t))
     octave  = octaveHigh | octaveLow
 
-    basenote = oneOf ('C D E F G A B c d e f g a b y')  # includes spacer for parse efficiency
-    alteration = Optional (Word (nums), '0') + Optional (Word ('/'), '') +  Optional (Word (nums), '2')
-    accidental = oneOf ('^^ __ ^ _ =') + alteration
     rest_sym  = oneOf ('x X z Z')
     slur_beg = oneOf ("( (, (' .( .(, .('") + ~Word (nums)    # no tuplet_start
     slur_ends = OneOrMore (oneOf (') .)'))
@@ -220,6 +229,8 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     #----------------------------------------------------------------
 
     ifield.setParseAction (lambda t: pObj ('field', t))
+    keydef.setParseAction (lambda t: pObj ('keydef', t))
+    acc_list.setParseAction (lambda t: pObj ('acclist', t))
     grand_staff.setParseAction (lambda t: pObj ('grand', t, 1)) # 1 = keep ordered list of results
     brace_gr.setParseAction (lambda t: pObj ('bracegr', t, 1))
     bracket_gr.setParseAction (lambda t: pObj ('bracketgr', t, 1))
@@ -319,9 +330,9 @@ def alterAction (t):    # accidental, teller, slashes, noemer
     if nsl == 0:        # no slash
         if t[1] == '0': return t[0] # ^C
         else: return t[0], t[1]     # ^2C
-    else:
-        d = str (int (t[3]) << (nsl - 1))   # ^2/3C
-        return t[0], t[1].replace ('0','1') + '_' + d   #2//
+    else:               # default t[3] == 2
+        d = str (int (t[3]) << (nsl - 1))   # / == /2, // == /4
+        return t[0], t[1].replace ('0','1') + '_' + d   # ^n_d
     return t[0]
 
 def errorWarn (line, loc, t):   # warning for misplaced symbols and skip them
@@ -783,6 +794,19 @@ def reduceMids (parts, vidsnew, midiInst):       # remove redundant instruments 
                 id = e.get ('id')                   # replace all redundant instrument Id's
                 if id in repls: e.set ('id', repls [id])
 
+def decTupAcc (tupacc):
+    acc, fraq = tupacc  # fraq = 'n' or 'n_m'
+    if '_' in fraq:
+        n, m = simplify (map (int, fraq.split ('_')))
+        if   m == 53 or m == 36: acc = acc + str (n // 12)
+        elif n == 1 and m == 1: pass
+        elif n == 1 and m == 2: acc = acc + str (n)
+        else:
+            info ('accidental %s%d/%d not supported' % (acc, n, m))
+    else:
+        acc = acc + fraq
+    return acc
+
 class stringAlloc:
     def __init__ (s):
         s.snaarVrij = []    # [[(t1, t2) ...] for each string ]
@@ -839,8 +863,12 @@ class MusicXml:
     clefMap = { 'alto1':('C','1'), 'alto2':('C','2'), 'alto':('C','3'), 'alto4':('C','4'), 'tenor':('C','4'),
                 'bass3':('F','3'), 'bass':('F','4'), 'treble':('G','2'), 'perc':('percussion',''), 'none':('',''), 'tab':('TAB','5')}
     clefLineMap = {'B':'treble', 'G':'alto1', 'E':'alto2', 'C':'alto', 'A':'tenor', 'F':'bass3', 'D':'bass'}
-    alterTab = {'=':'0', '_':'-1', '__':'-2', '^':'1', '^^':'2'}
-    accTab = {'=':'natural', '_':'flat', '__':'flat-flat', '^':'sharp', '^^':'sharp-sharp'}
+    alterTab = {'=':'0', '_':'-1', '__':'-2', '^':'1', '^^':'2',
+        '_1':'-0.226', '_2':'-0.453', '_3':'-0.679', '_4':'-0.906', '_8':'-1.811',
+        '^1': '0.226', '^2': '0.453', '^3': '0.679', '^5': '1.132', '^8':'1.811' }
+    accTab = {'=':'natural', '_':'flat', '__':'flat-flat', '^':'sharp', '^^':'sharp-sharp', 
+        '_1':'quarter-flat', '_2':'flat-2', '_3':'flat-3', '_4':'slash-flat', '_8':'double-slash-flat',
+        '^1':'quarter-sharp', '^2':'sharp-2', '^3':'sharp-3', '^5':'slash-quarter-sharp', '^8':'slash-sharp' }
     chordTab = compChordTab ()
     uSyms = {'~':'roll', 'H':'fermata','L':'>','M':'lowermordent','O':'coda',
              'P':'uppermordent','S':'segno','T':'trill','u':'upbow','v':'downbow'}
@@ -912,6 +940,7 @@ class MusicXml:
         s.percsnd = [x.split (',') for x in ch10.split (';')]   # {name -> midi number} of standard channel 10 sound names
         s.gTime = (0,0)     # (XML begin time, XML end time) in divisions
         s.tabStaff = ''     # == pid (part ID) for a tab staff
+        s.edo = 53          # equal division of octave, for microtonal accidentals
 
     def mkPitch (s, acc, note, oct, lev):
         if s.percVoice: # percussion map switched off by perc=off (see doClef)
@@ -935,15 +964,14 @@ class MusicXml:
         octnum = (4 if nUp == note else 5) + int (oct) + s.gtrans
         pitch = E.Element ('pitch')
         addElemT (pitch, 'step', nUp, lev + 1)
-        alter = ''
         if (note, oct) in s.ties:
-            tied_alter, _, vnum, _ = s.ties [(note,oct)]            # vnum = overlay voice number when tie started
-            if vnum == s.overlayVnum: alter = tied_alter            # tied note in the same overlay -> same alteration
+            tied_acc, _, vnum, _ = s.ties [(note,oct)]  # vnum = overlay voice number when tie started
+            if vnum == s.overlayVnum: acc = tied_acc    # tied note in the same overlay -> same alteration
         elif acc:
-            s.msreAlts [(nUp, octnum)] = s.alterTab [acc]
-            alter = s.alterTab [acc]                                # explicit notated alteration
-        elif (nUp, octnum) in s.msreAlts:   alter = s.msreAlts [(nUp, octnum)]  # temporary alteration
-        elif nUp in s.keyAlts:              alter = s.keyAlts [nUp] # alteration implied by the key
+            s.msreAlts [(nUp, octnum)] = acc    # explicit notated alteration
+        elif (nUp, octnum) in s.msreAlts:   acc = s.msreAlts [(nUp, octnum)]  # temporary alteration
+        elif nUp in s.keyAlts:              acc = s.keyAlts [nUp] # alteration implied by the key
+        alter = s.alterTab [acc] if acc else ''
         if alter: addElemT (pitch, 'alter', alter, lev + 1)
         addElemT (pitch, 'octave', str (octnum), lev + 1)
         return pitch, alter, '', ''
@@ -1011,6 +1039,7 @@ class MusicXml:
             p = n.pitch.t           # get pitch elements from parsed tokens
             if len (p) == 3:    acc, step, oct = p
             else:               step, oct = p
+            if type (acc) == tuple_type: acc = decTupAcc (acc)   # microtonal accidentals
             pitch, alter, midi, notehead = s.mkPitch (acc, step, oct, lev + 1)
             if midi: acc = ''       # erase accidental for percussion notes
             addElem (nt, pitch, lev + 1)
@@ -1068,7 +1097,7 @@ class MusicXml:
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
         if gstaff: addElemT (nt, 'staff', str (gstaff), lev + 1)
         if hasStem: s.doBeams (n, nt, den, lev + 1)   # no stems -> no beams in a tab staff
-        s.doNotations (n, decos, ptup, alter, tupnotation, tstop, nt, lev + 1)
+        s.doNotations (n, decos, ptup, acc, tupnotation, tstop, nt, lev + 1)
         if n.objs: s.doLyr (n, nt, lev + 1)
         else: s.prevLyric = {}   # clear on note without lyrics
         return nt
@@ -1087,14 +1116,14 @@ class MusicXml:
                 addElemT (tmod, 'normal-type', s.ntype, lev + 1)
         s.tupnts = []                   # reset the tuplet buffer
 
-    def doNotations (s, n, decos, ptup, alter, tupnotation, tstop, nt, lev):
+    def doNotations (s, n, decos, ptup, acc, tupnotation, tstop, nt, lev):
         slurs = getattr (n, 'slurs', 0) # slur ends
         pts = getattr (n, 'pitches', [])            # all chord notes available in the first note
         ov = s.overlayVnum                          # current overlay voice number (0 for the main voice)
         if pts:                                     # make list of pitches in chord: [(pitch, octave), ..]
             if type (pts.pitch) == pObj: pts = [pts.pitch]      # chord with one note
             else: pts = [tuple (p.t[-2:]) for p in pts.pitch]   # normal chord
-        for pt, (tie_alter, nts, vnum, ntelm) in sorted (list (s.ties.items ())):  # scan all open ties and delete illegal ones
+        for pt, (tie_acc, nts, vnum, ntelm) in sorted (list (s.ties.items ())): # scan all open ties and delete illegal ones
             if vnum != s.overlayVnum: continue      # tie belongs to different overlay
             if pts and pt in pts: continue          # pitch tuple of tie exists in chord
             if getattr (n, 'chord', 0): continue    # skip chord notes
@@ -1131,7 +1160,7 @@ class MusicXml:
             tie = E.Element ('tied', type='stop')
             addElem (nots, tie, lev + 1)
         if tstart:              # start a tie
-            s.ties[ptup] = (alter, nots, s.overlayVnum, nt) # remember pitch tuple to stop tie and apply same alteration
+            s.ties[ptup] = (acc, nots, s.overlayVnum, nt)   # remember pitch tuple to stop tie and apply same alteration
             tie = E.Element ('tied', type='start')
             if tstart.t[0] == '.-': tie.set ('line-type', 'dotted')
             addElem (nots, tie, lev + 1)
@@ -1419,7 +1448,7 @@ class MusicXml:
         atts = []               # collect xml attribute elements [(order-number, xml-element), ..]
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
         for ftype, field in fieldmap.items ():
-            if not field:       # skip empty fields
+            if not field and ftype != 'K':  # skip empty fields except K
                 continue
             if ftype == 'Div':  # not an abc field, but handled as if
                 d = E.Element ('divisions')
@@ -1448,37 +1477,41 @@ class MusicXml:
                 atts.append ((3, t))
             elif ftype == 'K':
                 accs = ['F','C','G','D','A','E','B']    # == s.sharpness [7:14]
-                mode = ''
-                key = re.match (r'\s*([A-G][#b]?)\s*([a-zA-Z]*)', field)
-                alts = re.search (r'\s((\s?[=^_][A-Ga-g])+)', ' ' + field)  # avoid matching middle=G and m=G
-                if key:
-                    key, mode = key.groups ()
-                    mode = mode.lower ()[:3] # only first three chars, no case
-                    if mode not in s.offTab: mode = 'maj'
-                    fifths = s.sharpness.index (key) - s.offTab [mode]
-                    if fifths >= 0: s.keyAlts = dict (zip (accs[:fifths], fifths * ['1']))
-                    else:           s.keyAlts = dict (zip (accs[fifths:], -fifths * ['-1']))
-                elif field.startswith ('none') or field == '':  # the default key
-                    fifths = 0
-                    mode = 'maj'
-                if alts:
-                    alts = re.findall (r'[=^_][A-Ga-g]', alts.group(1)) # list of explicit alterations
-                    alts = [(x[1], s.alterTab [x[0]]) for x in alts]    # [step, alter]
-                    for step, alter in alts:                # correct permanent alterations for this key
-                        s.keyAlts [step.upper ()] = alter
+                fifths = 0  # the default key
+                mode = 'maj'
+                if hasattr (field, 'keydef'):
+                    key = field.keydef.t[0]
+                    mode = field.keydef.t [1] if len (field.keydef.t) > 1 else ''
+                    if key != 'none':
+                        if mode not in s.offTab: mode = 'maj'
+                        fifths = s.sharpness.index (key) - s.offTab [mode]
+                        if fifths >= 0: s.keyAlts = dict (zip (accs[:fifths], fifths * ['^']))
+                        else:           s.keyAlts = dict (zip (accs[fifths:], -fifths * ['_']))
+                if hasattr (field, 'acclist'):
+                    alters = field.acclist.t
+                    alts = []
+                    while len (alters) >= 2:
+                        acc = alters.pop (0)
+                        step = alters.pop (0)
+                        if type (acc) == tuple_type: acc = decTupAcc (acc)
+                        alts.append ((step, acc))   # [step, acc]
+                    for step, acc in alts:          # correct permanent alterations for this key
+                        s.keyAlts [step.upper ()] = acc
                     k = E.Element ('key')
                     koctave = []
                     lowerCaseSteps = [step.upper () for step, alter in alts if step.islower ()]
-                    for step, alter in sorted (list (s.keyAlts.items ())):
-                        if alter == '0':                    # skip neutrals
+                    for step, acc in sorted (list (s.keyAlts.items ())):
+                        if acc == '=':                      # skip neutrals
                             del s.keyAlts [step.upper ()]   # otherwise you get neutral signs on normal notes
                             continue
                         addElemT (k, 'key-step', step.upper (), lev + 2)
-                        addElemT (k, 'key-alter', alter, lev + 2)
+                        addElemT (k, 'key-alter', s.alterTab [acc], lev + 2)
+                        addElemT (k, 'key-accidental', s.accTab [acc], lev + 2)
                         koctave.append ('5' if step in lowerCaseSteps else '4')
                     if koctave:                     # only key signature if not empty
-                        for oct in koctave:
-                            e = E.Element ('key-octave', number=oct)
+                        for n, oct in enumerate (koctave):
+                            e = E.Element ('key-octave', number= str (n + 1))
+                            e.text = oct
                             addElem (k, e, lev + 2)
                         atts.append ((2, k))
                 elif mode:
@@ -1486,7 +1519,8 @@ class MusicXml:
                     addElemT (k, 'fifths', str (fifths), lev + 2)
                     addElemT (k, 'mode', s.modTab [mode], lev + 2)
                     atts.append ((2, k))
-                doClef (field)
+                rest = ' '.join (field.t [1:])  # reconstruct old field string with clef things
+                if rest: doClef (rest)
             elif ftype == 'L':
                 try: s.unitLcur = lmap (int, field.split ('/'))
                 except: s.unitLcur = (1,8)
@@ -1665,6 +1699,7 @@ class MusicXml:
                 addDirection (maat, words, lev + 1, gstaff, placement=place)
             elif x.name == 'inline':
                 fieldtype, fieldval = x.t[0], ' '.join (x.t[1:])
+                if fieldtype == 'K': fieldval = x   # keep parsed pObj 
                 s.doFields (maat, {fieldtype:fieldval}, lev + 1)
             elif x.name == 'accia': s.acciatura = 1
             elif x.name == 'linebrk':
@@ -1897,7 +1932,7 @@ class MusicXml:
 
     def doHeaderField (s, fld, attrmap):
         type, value = fld.t[0], fld.t[1].replace ('%5d',']')    # restore closing brackets (see splitHeaderVoices)
-        if not value:    # skip empty field
+        if not value and type != 'K':   # skip empty field except K
             return
         if type == 'M':
             attrmap [type] = value
@@ -1910,7 +1945,7 @@ class MusicXml:
                 info ('L:%s is not allowed, 1/8 assumed' % fld.t[1])
                 s.unitL = 1,8
         elif type == 'K':
-            attrmap[type] = value
+            attrmap[type] = fld # because it has parsed attributess
         elif type == 'T':
             s.title = s.title + '\n' + value if s.title else value
         elif type == 'U':
@@ -2202,6 +2237,7 @@ def getXmlDocs (abc_string, skip=0, num=1, rOpt=False, bOpt=False, fOpt=False): 
             pass         # output already printed
         except Exception as err:
             info ('an exception occurred.\n%s' % err)
+            raise
     return xml_docs
 
 #----------------
