@@ -74,18 +74,21 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     basenote = oneOf ('C D E F G A B c d e f g a b y')  # includes spacer for parse efficiency
     alteration = Optional (Word (nums), '0') + Optional (Word ('/'), '') +  Optional (Word (nums), '2')
     accidental = oneOf ('^^ __ ^ _ =') + alteration
-    mode = oneOf ('m min maj mix dor phr lyd loc', caseless=True) + Suppress (Optional (Word ('rianolydyg')))
-    keydef = Combine (oneOf ('A B C D E F G') + Optional (oneOf ('# b'))) + Optional (mode)
+    clef_name = oneOf ('treble bass3 bass tenor alto1 alto2 alto4 alto perc tab none')
+    clef_field = Suppress (Optional ('clef=')) + clef_name
+    word_except_clef = NotAny (clef_field) + Word (alphas)
+    mode = Optional (oneOf ('m min maj mix dor phr lyd loc', caseless=True)) + Suppress (Optional (word_except_clef))
+    tonic = Literal ('none') | Combine (oneOf ('A B C D E F G') + Optional (oneOf ('# b')))
+    keydef = tonic + mode
     acc_list = Suppress (Optional (Literal ('exp'))) + OneOrMore (accidental + basenote)
-    key_field = keydef + Optional (acc_list)
-    clef_field = Suppress (Optional ('clef=')) + oneOf ('treble bass tenor alto perc none')
+    key_field = Optional (keydef) + Optional (acc_list)
 
     userdef_symbol  = Word (srange ('[H-Wh-w~]'), exact=1)
     fieldId = oneOf ('L M Q P I T C O A Z N G H R B D F S E r Y') # info fields
     X_field = Literal ('X') + Suppress (':') + field_str
     U_field = Literal ('U') + Suppress (':') + b2 + Optional (userdef_symbol, 'H') + b3 + Suppress ('=') + field_str
     V_field = Literal ('V') + Suppress (':') + Word (alphanums + '_') + field_str
-    K_field = Literal ('K') + Suppress (':') + Optional (key_field) + Optional (clef_field) + field_str
+    K_field = Literal ('K') + Suppress (':') + key_field + Optional (clef_field) + field_str
     inf_fld = fieldId + Suppress (':') + field_str
     ifield = Suppress ('[') + (X_field | U_field | V_field | K_field | inf_fld) + Suppress (']')
     abc_header = OneOrMore (ifield) + StringEnd ()
@@ -864,11 +867,11 @@ class MusicXml:
                 'bass3':('F','3'), 'bass':('F','4'), 'treble':('G','2'), 'perc':('percussion',''), 'none':('',''), 'tab':('TAB','5')}
     clefLineMap = {'B':'treble', 'G':'alto1', 'E':'alto2', 'C':'alto', 'A':'tenor', 'F':'bass3', 'D':'bass'}
     alterTab = {'=':'0', '_':'-1', '__':'-2', '^':'1', '^^':'2',
-        '_1':'-0.226', '_2':'-0.453', '_3':'-0.679', '_4':'-0.906', '_8':'-1.811',
-        '^1': '0.226', '^2': '0.453', '^3': '0.679', '^5': '1.132', '^8':'1.811' }
+        '_1':'-0.226', '_2':'-0.453', '_3':'-0.679', '_4':'-0.906', '_5':'-1', '_8':'-1.811', '_9':'-2',
+        '^1': '0.226', '^2': '0.453', '^3': '0.679', '^4':'1', '^5': '1.132', '^8':'1.811', '^9':'2' }
     accTab = {'=':'natural', '_':'flat', '__':'flat-flat', '^':'sharp', '^^':'sharp-sharp', 
-        '_1':'quarter-flat', '_2':'flat-2', '_3':'flat-3', '_4':'slash-flat', '_8':'double-slash-flat',
-        '^1':'quarter-sharp', '^2':'sharp-2', '^3':'sharp-3', '^5':'slash-quarter-sharp', '^8':'slash-sharp' }
+        '_1':'quarter-flat', '_2':'flat-2', '_3':'flat-3', '_4':'slash-flat', '_5':'flat', '_8':'double-slash-flat', '_9':'flat-flat',
+        '^1':'quarter-sharp', '^2':'sharp-2', '^3':'sharp-3', '^4':'sharp','^5':'slash-quarter-sharp', '^8':'slash-sharp', '^9':'sharp-sharp' }
     chordTab = compChordTab ()
     uSyms = {'~':'roll', 'H':'fermata','L':'>','M':'lowermordent','O':'coda',
              'P':'uppermordent','S':'segno','T':'trill','u':'upbow','v':'downbow'}
@@ -964,14 +967,15 @@ class MusicXml:
         octnum = (4 if nUp == note else 5) + int (oct) + s.gtrans
         pitch = E.Element ('pitch')
         addElemT (pitch, 'step', nUp, lev + 1)
+        alter = ''
         if (note, oct) in s.ties:
-            tied_acc, _, vnum, _ = s.ties [(note,oct)]  # vnum = overlay voice number when tie started
-            if vnum == s.overlayVnum: acc = tied_acc    # tied note in the same overlay -> same alteration
-        elif acc:
-            s.msreAlts [(nUp, octnum)] = acc    # explicit notated alteration
-        elif (nUp, octnum) in s.msreAlts:   acc = s.msreAlts [(nUp, octnum)]  # temporary alteration
-        elif nUp in s.keyAlts:              acc = s.keyAlts [nUp] # alteration implied by the key
-        alter = s.alterTab [acc] if acc else ''
+            tied_alter, _, vnum, _ = s.ties [(note,oct)]    # vnum = overlay voice number when tie started
+            if vnum == s.overlayVnum: alter = tied_alter    # tied note in the same overlay -> same alteration
+        else:
+            if acc: s.msreAlts [(nUp, octnum)] = acc    # explicit notated alteration
+            elif (nUp, octnum) in s.msreAlts:   acc = s.msreAlts [(nUp, octnum)]  # temporary alteration
+            elif nUp in s.keyAlts:              acc = s.keyAlts [nUp] # alteration implied by the key
+            alter = s.alterTab.get (acc, '')            # acc from notation, key or current alteration
         if alter: addElemT (pitch, 'alter', alter, lev + 1)
         addElemT (pitch, 'octave', str (octnum), lev + 1)
         return pitch, alter, '', ''
@@ -1097,7 +1101,7 @@ class MusicXml:
         gstaff = s.gStaffNums.get (s.vid, 0)    # staff number of the current voice
         if gstaff: addElemT (nt, 'staff', str (gstaff), lev + 1)
         if hasStem: s.doBeams (n, nt, den, lev + 1)   # no stems -> no beams in a tab staff
-        s.doNotations (n, decos, ptup, acc, tupnotation, tstop, nt, lev + 1)
+        s.doNotations (n, decos, ptup, alter, tupnotation, tstop, nt, lev + 1)
         if n.objs: s.doLyr (n, nt, lev + 1)
         else: s.prevLyric = {}   # clear on note without lyrics
         return nt
@@ -1116,7 +1120,7 @@ class MusicXml:
                 addElemT (tmod, 'normal-type', s.ntype, lev + 1)
         s.tupnts = []                   # reset the tuplet buffer
 
-    def doNotations (s, n, decos, ptup, acc, tupnotation, tstop, nt, lev):
+    def doNotations (s, n, decos, ptup, alter, tupnotation, tstop, nt, lev):
         slurs = getattr (n, 'slurs', 0) # slur ends
         pts = getattr (n, 'pitches', [])            # all chord notes available in the first note
         ov = s.overlayVnum                          # current overlay voice number (0 for the main voice)
@@ -1160,7 +1164,7 @@ class MusicXml:
             tie = E.Element ('tied', type='stop')
             addElem (nots, tie, lev + 1)
         if tstart:              # start a tie
-            s.ties[ptup] = (acc, nots, s.overlayVnum, nt)   # remember pitch tuple to stop tie and apply same alteration
+            s.ties[ptup] = (alter, nots, s.overlayVnum, nt)   # remember pitch tuple to stop tie and apply same alteration
             tie = E.Element ('tied', type='start')
             if tstart.t[0] == '.-': tie.set ('line-type', 'dotted')
             addElem (nots, tie, lev + 1)
@@ -1477,16 +1481,18 @@ class MusicXml:
                 atts.append ((3, t))
             elif ftype == 'K':
                 accs = ['F','C','G','D','A','E','B']    # == s.sharpness [7:14]
-                fifths = 0  # the default key
-                mode = 'maj'
+                mode = ''
                 if hasattr (field, 'keydef'):
                     key = field.keydef.t[0]
-                    mode = field.keydef.t [1] if len (field.keydef.t) > 1 else ''
+                    if len (field.keydef.t) > 1: mode = field.keydef.t[1]
                     if key != 'none':
                         if mode not in s.offTab: mode = 'maj'
                         fifths = s.sharpness.index (key) - s.offTab [mode]
                         if fifths >= 0: s.keyAlts = dict (zip (accs[:fifths], fifths * ['^']))
                         else:           s.keyAlts = dict (zip (accs[fifths:], -fifths * ['_']))
+                    else:
+                        fifths = 0
+                        mode = 'maj'
                 if hasattr (field, 'acclist'):
                     alters = field.acclist.t
                     alts = []
@@ -1519,7 +1525,7 @@ class MusicXml:
                     addElemT (k, 'fifths', str (fifths), lev + 2)
                     addElemT (k, 'mode', s.modTab [mode], lev + 2)
                     atts.append ((2, k))
-                rest = ' '.join (field.t [1:])  # reconstruct old field string with clef things
+                rest = ' '.join (field.t [1:])   # reconstruct old field string with clef things
                 if rest: doClef (rest)
             elif ftype == 'L':
                 try: s.unitLcur = lmap (int, field.split ('/'))
@@ -2087,7 +2093,9 @@ class MusicXml:
             raise
 
         score = E.Element ('score-partwise')
-        attrmap = {'Div': str (s.divisions), 'K':'C treble', 'M':'4/4'}
+        kdef = pObj ('keydef',['C'])
+        key_pobj = pObj ('field',[kdef,'K', 'treble'])
+        attrmap = {'Div': str (s.divisions), 'K': key_pobj, 'M':'4/4'}
         for res in hs:
             if res.name == 'field':
                 s.doHeaderField (res, attrmap)
