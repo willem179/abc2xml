@@ -1951,6 +1951,9 @@ class MusicXml:
                 info ('L:%s is not allowed, 1/8 assumed' % fld.t[1])
                 s.unitL = 1,8
         elif type == 'K':
+            # the header-K must have a key otherwise s.keyAlts is not set with each voice
+            if not hasattr (fld, 'keydef') or fld.keydef.t[0] == 'none':
+                setattr (fld, 'keydef', pObj ('keydef',['C']))
             attrmap[type] = fld # because it has parsed attributess
         elif type == 'T':
             s.title = s.title + '\n' + value if s.title else value
