@@ -29,12 +29,14 @@ lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
 if python3:
     int_type = int
     list_type = list
+    tuple_type = tuple
     str_type = str
     uni_type = str
     stdin = sys.stdin.buffer if sys.stdin else None  # read binary if stdin available!
 else:
     int_type = types.IntType
     list_type = types.ListType
+    tuple_type = types.TupleType
     str_type = types.StringTypes
     uni_type = types.UnicodeType
     stdin = sys.stdin
@@ -197,6 +199,8 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     noBarMeasure = Group (ZeroOrMore (inline_field) + Optional (bar_left) + OneOrMore (element) + Optional (linebreak) + Optional (lyr_blk))
     abc_voice = ZeroOrMore (measure) + Optional (noBarMeasure | Group (bar_left)) + ZeroOrMore (inline_field).suppress () + StringEnd ()
 
+    abc_acclist = OneOrMore (Group (accidental + basenote)) # used in explicit key definition, like K:C ^F _1B _12/36G
+
     #----------------------------------------
     # I:percmap note [step] [midi] [note-head]
     #----------------------------------------
@@ -261,7 +265,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     b3.setParseAction (errorWarn)
     errors.setParseAction (errorWarn)
 
-    return abc_header, abc_voice, abc_scoredef, abc_percmap
+    return abc_header, abc_voice, abc_scoredef, abc_percmap, abc_acclist
 
 class pObj (object):    # every relevant parse result is converted into a pObj
     def __init__ (s, name, t, seq=0):   # t = list of nested parse results
@@ -319,9 +323,9 @@ def alterAction (t):    # accidental, teller, slashes, noemer
     if nsl == 0:        # no slash
         if t[1] == '0': return t[0] # ^C
         else: return t[0], t[1]     # ^2C
-    else:
-        d = str (int (t[3]) << (nsl - 1))   # ^2/3C
-        return t[0], t[1].replace ('0','1') + '_' + d   #2//
+    else:               # default t[3] == 2
+        d = str (int (t[3]) << (nsl - 1))   # / == /2, // == /4
+        return t[0], t[1].replace ('0','1') + '_' + d   # ^n_d
     return t[0]
 
 def errorWarn (line, loc, t):   # warning for misplaced symbols and skip them
@@ -783,6 +787,21 @@ def reduceMids (parts, vidsnew, midiInst):       # remove redundant instruments 
                 id = e.get ('id')                   # replace all redundant instrument Id's
                 if id in repls: e.set ('id', repls [id])
 
+def decTupAcc (tupacc):
+    acc, fraq = tupacc  # fraq = 'n' or 'n_m'
+    if '_' in fraq:
+        n, m = map (int, fraq.split ('_'))
+        n, m = simplify (n, m)
+        if   m == 53: acc = acc + str (n // 12)
+        elif m == 3: acc = acc + str (n)
+        elif n == 1 and m == 1: pass
+        elif n == 1 and m == 2: acc = acc + str (n)
+        else:
+            info ('accidental %s%d/%d not supported' % (acc, n, m))
+    else:
+        acc = acc + fraq
+    return acc
+
 class stringAlloc:
     def __init__ (s):
         s.snaarVrij = []    # [[(t1, t2) ...] for each string ]
@@ -839,8 +858,12 @@ class MusicXml:
     clefMap = { 'alto1':('C','1'), 'alto2':('C','2'), 'alto':('C','3'), 'alto4':('C','4'), 'tenor':('C','4'),
                 'bass3':('F','3'), 'bass':('F','4'), 'treble':('G','2'), 'perc':('percussion',''), 'none':('',''), 'tab':('TAB','5')}
     clefLineMap = {'B':'treble', 'G':'alto1', 'E':'alto2', 'C':'alto', 'A':'tenor', 'F':'bass3', 'D':'bass'}
-    alterTab = {'=':'0', '_':'-1', '__':'-2', '^':'1', '^^':'2'}
-    accTab = {'=':'natural', '_':'flat', '__':'flat-flat', '^':'sharp', '^^':'sharp-sharp'}
+    alterTab = {'=':'0', '_':'-1', '__':'-2', '^':'1', '^^':'2',
+        '_1':'-0.226', '_2':'-0.453', '_3':'-0.679', '_4':'-0.906', '_5':'-1', '_8':'-1.811', '_9':'-2',
+        '^1': '0.226', '^2': '0.453', '^3': '0.679', '^4':'1', '^5': '1.132', '^8':'1.811', '^9':'2' }
+    accTab = {'=':'natural', '_':'flat', '__':'flat-flat', '^':'sharp', '^^':'sharp-sharp', 
+        '_1':'quarter-flat', '_2':'flat-2', '_3':'flat-3', '_4':'slash-flat', '_5':'flat', '_8':'double-slash-flat', '_9':'flat-flat',
+        '^1':'quarter-sharp', '^2':'sharp-2', '^3':'sharp-3', '^4':'sharp','^5':'slash-quarter-sharp', '^8':'slash-sharp', '^9':'sharp-sharp' }
     chordTab = compChordTab ()
     uSyms = {'~':'roll', 'H':'fermata','L':'>','M':'lowermordent','O':'coda',
              'P':'uppermordent','S':'segno','T':'trill','u':'upbow','v':'downbow'}
@@ -937,13 +960,13 @@ class MusicXml:
         addElemT (pitch, 'step', nUp, lev + 1)
         alter = ''
         if (note, oct) in s.ties:
-            tied_alter, _, vnum, _ = s.ties [(note,oct)]            # vnum = overlay voice number when tie started
-            if vnum == s.overlayVnum: alter = tied_alter            # tied note in the same overlay -> same alteration
-        elif acc:
-            s.msreAlts [(nUp, octnum)] = s.alterTab [acc]
-            alter = s.alterTab [acc]                                # explicit notated alteration
-        elif (nUp, octnum) in s.msreAlts:   alter = s.msreAlts [(nUp, octnum)]  # temporary alteration
-        elif nUp in s.keyAlts:              alter = s.keyAlts [nUp] # alteration implied by the key
+            tied_alter, _, vnum, _ = s.ties [(note,oct)]    # vnum = overlay voice number when tie started
+            if vnum == s.overlayVnum: alter = tied_alter    # tied note in the same overlay -> same alteration
+        else:
+            if acc: s.msreAlts [(nUp, octnum)] = acc    # explicit notated alteration
+            elif (nUp, octnum) in s.msreAlts:   acc = s.msreAlts [(nUp, octnum)]  # temporary alteration
+            elif nUp in s.keyAlts:              acc = s.keyAlts [nUp] # alteration implied by the key
+            alter = s.alterTab.get (acc, '')            # acc from notation, key or current alteration
         if alter: addElemT (pitch, 'alter', alter, lev + 1)
         addElemT (pitch, 'octave', str (octnum), lev + 1)
         return pitch, alter, '', ''
@@ -1011,6 +1034,7 @@ class MusicXml:
             p = n.pitch.t           # get pitch elements from parsed tokens
             if len (p) == 3:    acc, step, oct = p
             else:               step, oct = p
+            if type (acc) == tuple_type: acc = decTupAcc (acc)   # microtonal accidentals
             pitch, alter, midi, notehead = s.mkPitch (acc, step, oct, lev + 1)
             if midi: acc = ''       # erase accidental for percussion notes
             addElem (nt, pitch, lev + 1)
@@ -1450,35 +1474,38 @@ class MusicXml:
                 accs = ['F','C','G','D','A','E','B']    # == s.sharpness [7:14]
                 mode = ''
                 key = re.match (r'\s*([A-G][#b]?)\s*([a-zA-Z]*)', field)
-                alts = re.search (r'\s((\s?[=^_][A-Ga-g])+)', ' ' + field)  # avoid matching middle=G and m=G
+                altre = r'[=^_](\d*/*\d*)[A-Ga-g]'
+                alts = re.search (r'\s((\s?'+altre+')+)', ' ' + field)  # avoid matching middle=G and m=G
                 if key:
                     key, mode = key.groups ()
                     mode = mode.lower ()[:3] # only first three chars, no case
                     if mode not in s.offTab: mode = 'maj'
                     fifths = s.sharpness.index (key) - s.offTab [mode]
-                    if fifths >= 0: s.keyAlts = dict (zip (accs[:fifths], fifths * ['1']))
-                    else:           s.keyAlts = dict (zip (accs[fifths:], -fifths * ['-1']))
+                    if fifths >= 0: s.keyAlts = dict (zip (accs[:fifths], fifths * ['^']))
+                    else:           s.keyAlts = dict (zip (accs[fifths:], -fifths * ['_']))
                 elif field.startswith ('none') or field == '':  # the default key
                     fifths = 0
                     mode = 'maj'
                 if alts:
-                    alts = re.findall (r'[=^_][A-Ga-g]', alts.group(1)) # list of explicit alterations
-                    alts = [(x[1], s.alterTab [x[0]]) for x in alts]    # [step, alter]
-                    for step, alter in alts:                # correct permanent alterations for this key
-                        s.keyAlts [step.upper ()] = alter
+                    accs = abc_acclist.parseString (alts.group (1))
+                    for acc, step in accs:
+                        if type (acc) == tuple_type: acc = decTupAcc (acc)   # microtonal accidentals
+                        s.keyAlts [step.upper ()] = acc
                     k = E.Element ('key')
                     koctave = []
-                    lowerCaseSteps = [step.upper () for step, alter in alts if step.islower ()]
-                    for step, alter in sorted (list (s.keyAlts.items ())):
-                        if alter == '0':                    # skip neutrals
+                    lowerCaseSteps = [step.upper () for acc, step in accs if step.islower ()]
+                    for step, acc in sorted (list (s.keyAlts.items ())):
+                        if acc == '=':                      # skip neutrals
                             del s.keyAlts [step.upper ()]   # otherwise you get neutral signs on normal notes
                             continue
                         addElemT (k, 'key-step', step.upper (), lev + 2)
-                        addElemT (k, 'key-alter', alter, lev + 2)
+                        addElemT (k, 'key-alter', s.alterTab [acc], lev + 2)
+                        addElemT (k, 'key-accidental', s.accTab [acc], lev + 2)
                         koctave.append ('5' if step in lowerCaseSteps else '4')
                     if koctave:                     # only key signature if not empty
-                        for oct in koctave:
-                            e = E.Element ('key-octave', number=oct)
+                        for n, oct in enumerate (koctave):
+                            e = E.Element ('key-octave', number= str (n + 1))
+                            e.text = oct
                             addElem (k, e, lev + 2)
                         atts.append ((2, k))
                 elif mode:
@@ -2172,7 +2199,7 @@ def expand_abc_include (abctxt):
         if x != None: ys.append (x)
     return '\n'.join (ys)
 
-abc_header, abc_voice, abc_scoredef, abc_percmap = abc_grammar () # compute grammars only once
+abc_header, abc_voice, abc_scoredef, abc_percmap, abc_acclist = abc_grammar () # compute grammars only once
 mxm = MusicXml ()               # same for instance of MusicXml
 
 def getXmlScores (abc_string, skip=0, num=1, rOpt=False, bOpt=False, fOpt=False): # not used, backwards compatibility
@@ -2202,6 +2229,7 @@ def getXmlDocs (abc_string, skip=0, num=1, rOpt=False, bOpt=False, fOpt=False): 
             pass         # output already printed
         except Exception as err:
             info ('an exception occurred.\n%s' % err)
+            raise
     return xml_docs
 
 #----------------
