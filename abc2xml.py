@@ -130,7 +130,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     octave  = octaveHigh | octaveLow
 
     basenote = oneOf ('C D E F G A B c d e f g a b y')  # includes spacer for parse efficiency
-    alteration = Optional (Word (nums), '0') + Optional (Word ('/'), '') +  Optional (Word (nums), '2')
+    alteration = Optional (Word (nums), '0') + Optional (Word ('/'), '') +  Optional (Word (nums), '')
     accidental = oneOf ('^^ __ ^ _ =') + alteration
     rest_sym  = oneOf ('x X z Z')
     slur_beg = oneOf ("( (, (' .( .(, .('") + ~Word (nums)    # no tuplet_start
@@ -322,11 +322,11 @@ def alterAction (t):    # accidental, teller, slashes, noemer
     nsl = len (t[2])    # number of slashes
     if nsl == 0:        # no slash
         if t[1] == '0': return t[0] # ^C
-        else: return t[0], t[1]     # ^2C
+        return t[0], t[1]           # ^2C
     else:               # default t[3] == 2
-        d = str (int (t[3]) << (nsl - 1))   # / == /2, // == /4
-        return t[0], t[1].replace ('0','1') + '_' + d   # ^n_d
-    return t[0]
+        if t[3]: d = t[3]
+        else:    d = str (2 << (nsl - 1))   # / == /2, // == /4
+    return t[0], t[1].replace ('0','1') + '_' + d   # ^n_d
 
 def errorWarn (line, loc, t):   # warning for misplaced symbols and skip them
     if not t[0]: return []      # only warn if catched string not empty
@@ -1474,7 +1474,7 @@ class MusicXml:
                 accs = ['F','C','G','D','A','E','B']    # == s.sharpness [7:14]
                 mode = ''
                 key = re.match (r'\s*([A-G][#b]?)\s*([a-zA-Z]*)', field)
-                altre = r'[=^_](\d*/*\d*)[A-Ga-g]'
+                altre = r'[=^_]\d*/*\d*[A-Ga-g]'
                 alts = re.search (r'\s((\s?'+altre+')+)', ' ' + field)  # avoid matching middle=G and m=G
                 if key:
                     key, mode = key.groups ()
