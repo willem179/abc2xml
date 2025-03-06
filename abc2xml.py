@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 106
+VERSION = 107
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -787,21 +787,6 @@ def reduceMids (parts, vidsnew, midiInst):       # remove redundant instruments 
                 id = e.get ('id')                   # replace all redundant instrument Id's
                 if id in repls: e.set ('id', repls [id])
 
-def decTupAcc (tupacc):
-    acc, fraq = tupacc  # fraq = 'n' or 'n_m'
-    if '_' in fraq:
-        n, m = map (int, fraq.split ('_'))
-        n, m = simplify (n, m)
-        if   m == 53: acc = acc + str (n // 12)
-        elif m == 3: acc = acc + str (n)
-        elif n == 1 and m == 1: pass
-        elif n == 1 and m == 2: acc = acc + str (n)
-        else:
-            info ('accidental %s%d/%d not supported' % (acc, n, m))
-    else:
-        acc = acc + fraq
-    return acc
-
 class stringAlloc:
     def __init__ (s):
         s.snaarVrij = []    # [[(t1, t2) ...] for each string ]
@@ -858,9 +843,6 @@ class MusicXml:
     clefMap = { 'alto1':('C','1'), 'alto2':('C','2'), 'alto':('C','3'), 'alto4':('C','4'), 'tenor':('C','4'),
                 'bass3':('F','3'), 'bass':('F','4'), 'treble':('G','2'), 'perc':('percussion',''), 'none':('',''), 'tab':('TAB','5')}
     clefLineMap = {'B':'treble', 'G':'alto1', 'E':'alto2', 'C':'alto', 'A':'tenor', 'F':'bass3', 'D':'bass'}
-    alterTab = {'=':'0', '_':'-1', '__':'-2', '^':'1', '^^':'2',
-        '_1':'-0.226', '_2':'-0.453', '_3':'-0.679', '_4':'-0.906', '_5':'-1', '_8':'-1.811', '_9':'-2',
-        '^1': '0.226', '^2': '0.453', '^3': '0.679', '^4':'1', '^5': '1.132', '^8':'1.811', '^9':'2' }
     accTab = {'=':'natural', '_':'flat', '__':'flat-flat', '^':'sharp', '^^':'sharp-sharp', 
         '_1':'quarter-flat', '_2':'flat-2', '_3':'flat-3', '_4':'slash-flat', '_5':'flat', '_8':'double-slash-flat', '_9':'flat-flat',
         '^1':'quarter-sharp', '^2':'sharp-2', '^3':'sharp-3', '^4':'sharp','^5':'slash-quarter-sharp', '^8':'slash-sharp', '^9':'sharp-sharp' }
@@ -917,6 +899,7 @@ class MusicXml:
         s.mdur = (4,4)      # duration of one measure
         s.gtrans = 0        # octave transposition (by clef)
         s.midprg = ['', '', '', ''] # MIDI channel nr, program nr, volume, panning for the current part
+        s.nid = ''          # current ABC note for error messages
         s.vid = ''          # abc voice id for the current voice
         s.pid = ''          # xml part id for the current voice
         s.gcue_on = 0       # insert <cue/> tag in each note
@@ -935,6 +918,36 @@ class MusicXml:
         s.percsnd = [x.split (',') for x in ch10.split (';')]   # {name -> midi number} of standard channel 10 sound names
         s.gTime = (0,0)     # (XML begin time, XML end time) in divisions
         s.tabStaff = ''     # == pid (part ID) for a tab staff
+
+    def getAlter (s, acc, edo = 53):
+        regacc = {'=':'0', '_':'-1', '__':'-2', '^':'1', '^^':'2'}
+        if acc == '': return ''
+        if acc in regacc: return regacc [acc]
+        teken = -1 if acc[0] == '_' else 1
+        n = teken * int (acc[1:]) * 12 / edo
+        return str (round (int (acc[1:]) * 12 / edo, 3))
+
+    def getAcc (s, acc):
+        if acc in s.accTab: return s.accTab [acc]
+        info ('error: unknown accidental %s in note: %s voice: %s, part: %s' % (acc, s.nid, s.vid, s.pid))
+        return 'natural'
+
+    def decTupAcc (s, tupacc):
+        acc, fraq = tupacc  # fraq = 'n' or 'n_m'
+        if acc in ['__','^^']:
+            info ('error: a fractional suffix (%s) is ignored after %s, note: %s, voice %s, part %s' % (fraq, acc, s.nid, s.vid, s.pid))
+        elif '_' in fraq:
+            n, m = map (int, fraq.split ('_'))
+            n, m = simplify (n, m)
+            if   m == 53: acc = acc + str (n // 12)
+            elif m == 3: acc = acc + str (n)
+            elif n == 1 and m == 1: pass
+            elif n == 1 and m == 2: acc = acc + str (n)
+            else:
+                info ('accidental %s%d/%d not supported, note: %s, voice %s, part %s' % (acc, n, m, s.nid, s.vid, s.pid))
+        else:
+            acc = acc + fraq
+        return acc
 
     def mkPitch (s, acc, note, oct, lev):
         if s.percVoice: # percussion map switched off by perc=off (see doClef)
@@ -966,7 +979,7 @@ class MusicXml:
             if acc: s.msreAlts [(nUp, octnum)] = acc    # explicit notated alteration
             elif (nUp, octnum) in s.msreAlts:   acc = s.msreAlts [(nUp, octnum)]  # temporary alteration
             elif nUp in s.keyAlts:              acc = s.keyAlts [nUp] # alteration implied by the key
-            alter = s.alterTab.get (acc, '')            # acc from notation, key or current alteration
+            alter = s.getAlter (acc)                    # acc from notation, key or current alteration
         if alter: addElemT (pitch, 'alter', alter, lev + 1)
         addElemT (pitch, 'octave', str (octnum), lev + 1)
         return pitch, alter, '', ''
@@ -1034,7 +1047,9 @@ class MusicXml:
             p = n.pitch.t           # get pitch elements from parsed tokens
             if len (p) == 3:    acc, step, oct = p
             else:               step, oct = p
-            if type (acc) == tuple_type: acc = decTupAcc (acc)   # microtonal accidentals
+            s.nid = acc[0] + acc [1] if type (acc) == tuple_type else acc
+            s.nid += step + (-oct*',' if oct<0 else oct*"'")        # current ABC note for error messages
+            if type (acc) == tuple_type: acc = s.decTupAcc (acc)    # microtonal accidentals
             pitch, alter, midi, notehead = s.mkPitch (acc, step, oct, lev + 1)
             if midi: acc = ''       # erase accidental for percussion notes
             addElem (nt, pitch, lev + 1)
@@ -1068,7 +1083,7 @@ class MusicXml:
             if 'courtesy' in decos:
                 e.set ('parentheses', 'yes')
                 decos.remove ('courtesy')
-            e.text = s.accTab [acc]
+            e.text = s.getAcc (acc)
             addElem (nt, e, lev + 1)
         tupnotation = ''                # start/stop notation element for tuplets
         if s.ntup >= 0:                 # add time modification element for tuplet notes
@@ -1474,7 +1489,7 @@ class MusicXml:
                 accs = ['F','C','G','D','A','E','B']    # == s.sharpness [7:14]
                 mode = ''
                 key = re.match (r'\s*([A-G][#b]?)\s*([a-zA-Z]*)', field)
-                altre = r'[=^_]\d*/*\d*[A-Ga-g]'
+                altre = r'[=^_](\d*/*\d*|[_^]?)[A-Ga-g]'
                 alts = re.search (r'\s((\s?'+altre+')+)', ' ' + field)  # avoid matching middle=G and m=G
                 if key:
                     key, mode = key.groups ()
@@ -1489,7 +1504,7 @@ class MusicXml:
                 if alts:
                     accs = abc_acclist.parseString (alts.group (1))
                     for acc, step in accs:
-                        if type (acc) == tuple_type: acc = decTupAcc (acc)   # microtonal accidentals
+                        if type (acc) == tuple_type: acc = s.decTupAcc (acc)   # microtonal accidentals
                         s.keyAlts [step.upper ()] = acc
                     k = E.Element ('key')
                     koctave = []
@@ -1499,8 +1514,8 @@ class MusicXml:
                             del s.keyAlts [step.upper ()]   # otherwise you get neutral signs on normal notes
                             continue
                         addElemT (k, 'key-step', step.upper (), lev + 2)
-                        addElemT (k, 'key-alter', s.alterTab [acc], lev + 2)
-                        addElemT (k, 'key-accidental', s.accTab [acc], lev + 2)
+                        addElemT (k, 'key-alter', s.getAlter (acc), lev + 2)
+                        addElemT (k, 'key-accidental', s.getAcc (acc), lev + 2)
                         koctave.append ('5' if step in lowerCaseSteps else '4')
                     if koctave:                     # only key signature if not empty
                         for n, oct in enumerate (koctave):
