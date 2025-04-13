@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 107
+VERSION = 108
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -843,9 +843,12 @@ class MusicXml:
     clefMap = { 'alto1':('C','1'), 'alto2':('C','2'), 'alto':('C','3'), 'alto4':('C','4'), 'tenor':('C','4'),
                 'bass3':('F','3'), 'bass':('F','4'), 'treble':('G','2'), 'perc':('percussion',''), 'none':('',''), 'tab':('TAB','5')}
     clefLineMap = {'B':'treble', 'G':'alto1', 'E':'alto2', 'C':'alto', 'A':'tenor', 'F':'bass3', 'D':'bass'}
-    accTab = {'=':'natural', '_':'flat', '__':'flat-flat', '^':'sharp', '^^':'sharp-sharp', 
-        '_1':'quarter-flat', '_2':'flat-2', '_3':'flat-3', '_4':'slash-flat', '_5':'flat', '_8':'double-slash-flat', '_9':'flat-flat',
-        '^1':'quarter-sharp', '^2':'sharp-2', '^3':'sharp-3', '^4':'sharp','^5':'slash-quarter-sharp', '^8':'slash-sharp', '^9':'sharp-sharp' }
+    accTab = {12: {'=':'natural', '_':'flat', '__':'flat-flat', '^':'sharp', '^^':'sharp-sharp'},
+        53: {'_1':'quarter-flat', '_2':'flat-2', '_3':'flat-3', '_4':'slash-flat', '_5':'flat',
+             '_8':'double-slash-flat', '_9':'flat-flat', '^1':'quarter-sharp', '^2':'sharp-2', 
+             '^3':'sharp-3', '^4':'sharp','^5':'slash-quarter-sharp', '^8':'slash-sharp', '^9':'sharp-sharp'},
+        36: {'_1':'natural-down', '_2':'flat-up', '_3':'flat', '_4':'flat-down', '=':'natural',
+             '^1':'natural-up', '^2':'sharp-down', '_^3':'sharp', '^4':'sharp-up'}}
     chordTab = compChordTab ()
     uSyms = {'~':'roll', 'H':'fermata','L':'>','M':'lowermordent','O':'coda',
              'P':'uppermordent','S':'segno','T':'trill','u':'upbow','v':'downbow'}
@@ -855,6 +858,7 @@ class MusicXml:
     metaMap = {'C':'composer'}  # mapping of composer is fixed
     metaTypes = {'composer':1,'lyricist':1,'poet':1,'arranger':1,'translator':1, 'rights':1} # valid MusicXML meta data types
     tuningDef = 'E2,A2,D3,G3,B3,E4'.split (',') # default string tuning (guitar)
+    edo = 12    # tuning
 
     def __init__ (s):
         s.pageFmtCmd = []   # set by command line option -p
@@ -919,16 +923,19 @@ class MusicXml:
         s.gTime = (0,0)     # (XML begin time, XML end time) in divisions
         s.tabStaff = ''     # == pid (part ID) for a tab staff
 
-    def getAlter (s, acc, edo = 53):
+    def getAlter (s, acc):
         regacc = {'=':'0', '_':'-1', '__':'-2', '^':'1', '^^':'2'}
+        reg53 = {'_9':'-2', '_5':'-1', '^4':'1', '^9':'2'}
         if acc == '': return ''
         if acc in regacc: return regacc [acc]
+        if s.edo == 53 and acc in reg53: return reg53 [acc]
         teken = -1 if acc[0] == '_' else 1
-        n = teken * int (acc[1:]) * 12 / edo
-        return str (round (int (acc[1:]) * 12 / edo, 3))
+        n = teken * int (acc[1:]) * 12 / s.edo
+        return str (round (n, 3))
 
     def getAcc (s, acc):
-        if acc in s.accTab: return s.accTab [acc]
+        if acc in s.accTab [s.edo]: return s.accTab [s.edo][acc]
+        if acc in s.accTab [12]: return s.accTab [12][acc]
         info ('error: unknown accidental %s in note: %s voice: %s, part: %s' % (acc, s.nid, s.vid, s.pid))
         return 'natural'
 
@@ -1868,6 +1875,7 @@ class MusicXml:
             r2 = re.search (r'channel *(\d+)', x)
             r3 = re.search (r"drummap\s+([_=^]*)([A-Ga-g])([,']*)\s+(\d+)", x)
             r4 = re.search (r'control *(\d+) +(\d+)', x)
+            r5 = re.search (r'temperamentequal *(\d+)', x)
             ch_nw, prg_nw, vol_nw, pan_nw = '', '', '', ''
             if r1: ch_nw, prg_nw = r1.groups () # channel nr or '', program nr
             if r2: ch_nw = r2.group (1)         # channel nr only
@@ -1888,6 +1896,7 @@ class MusicXml:
                 oct = -len (oct) if ',' in x else len (oct)
                 notehead = 'x' if acc == '^' else 'circle-x' if acc == '_' else 'normal'
                 s.percMap [(s.pid, acc + step, oct)] = (step, oct, midi, notehead)
+            if r5: s.edo = int (r5.group (1))
             r = re.search (r'transpose[^-\d]*(-?\d+)', x)
             if r: addTrans (r.group (1))        # addTrans -> doFields
         elif x.startswith ('percmap'): readPercMap (x); s.pMapFound = 1
@@ -1991,6 +2000,9 @@ class MusicXml:
         encoder = E.Element ('encoder')
         encoder.text = 'abc2xml version %d' % VERSION
         addElem (encoding, encoder, lev + 3)
+        software = E.Element ('software')
+        software.text = 'https://wim.vree.org/svgParse/abc2xml.html'
+        addElem (encoding, software, lev + 3)
         if s.supports_tag:  # avoids interference of auto-flowing and explicit linebreaks
             suports = E.Element ('supports', attribute="new-system", element="print", type="yes", value="yes")
             addElem (encoding, suports, lev + 3)
