@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 108
+VERSION = 109
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -305,8 +305,9 @@ def detectBeamBreak (line, loc, t):
     global prevloc              # location in string 'line' of previous note match
     xs = line[prevloc:loc+1]    # string between previous and current note match
     xs = xs.lstrip ()           # first note match starts on a space!
+    xs = re.sub (r'"[^"]*"','',xs)  # remove chords and annotations (because: may contain spaces)
     prevloc = loc               # location in string 'line' of current note match
-    b = pObj ('bbrk', [' ' in xs])      # space somewhere between two notes -> beambreak
+    b = pObj ('bbrk', [' ' in xs])  # space somewhere between two notes -> beambreak
     t.insert (0, b)             # insert beambreak as a nested parse result
 
 def noteActn (line, loc, t):    # detect beambreak between previous and current note/rest
@@ -1516,7 +1517,7 @@ class MusicXml:
                     k = E.Element ('key')
                     koctave = []
                     lowerCaseSteps = [step.upper () for acc, step in accs if step.islower ()]
-                    for step, acc in sorted (list (s.keyAlts.items ())):
+                    for step, acc in list (s.keyAlts.items ()):
                         if acc == '=':                      # skip neutrals
                             del s.keyAlts [step.upper ()]   # otherwise you get neutral signs on normal notes
                             continue
