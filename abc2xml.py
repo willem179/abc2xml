@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 109
+VERSION = 110
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -859,12 +859,11 @@ class MusicXml:
     metaMap = {'C':'composer'}  # mapping of composer is fixed
     metaTypes = {'composer':1,'lyricist':1,'poet':1,'arranger':1,'translator':1, 'rights':1} # valid MusicXML meta data types
     tuningDef = 'E2,A2,D3,G3,B3,E4'.split (',') # default string tuning (guitar)
-    edo = 12    # tuning
 
     def __init__ (s):
         s.pageFmtCmd = []   # set by command line option -p
         s.reset ()
-    def reset (s, fOpt=False):
+    def reset (s, fOpt=False, mOpt=False):
         s.divisions = 2520  # xml duration of 1/4 note, 2^3 * 3^2 * 5 * 7 => 5,7,9 tuplets
         s.ties = {}         # {abc pitch tuple -> alteration} for all open ties
         s.slurstack = {}    # stack of open slur numbers per (overlay) voice
@@ -923,6 +922,8 @@ class MusicXml:
         s.percsnd = [x.split (',') for x in ch10.split (';')]   # {name -> midi number} of standard channel 10 sound names
         s.gTime = (0,0)     # (XML begin time, XML end time) in divisions
         s.tabStaff = ''     # == pid (part ID) for a tab staff
+        s.edo = 12          # tuning
+        s.mus53 = mOpt      # musescore playable edo53
 
     def getAlter (s, acc):
         regacc = {'=':'0', '_':'-1', '__':'-2', '^':'1', '^^':'2'}
@@ -974,7 +975,7 @@ class MusicXml:
             pitch = E.Element ('unpitched')
             addElemT (pitch, 'display-step', step.upper (), lev + 1)
             addElemT (pitch, 'display-octave', str (octnum), lev + 1)
-            return pitch, '', midi, notehead
+            return pitch, '', midi, notehead, acc
         nUp = note.upper ()
         octnum = (4 if nUp == note else 5) + int (oct) + s.gtrans
         pitch = E.Element ('pitch')
@@ -990,7 +991,7 @@ class MusicXml:
             alter = s.getAlter (acc)                    # acc from notation, key or current alteration
         if alter: addElemT (pitch, 'alter', alter, lev + 1)
         addElemT (pitch, 'octave', str (octnum), lev + 1)
-        return pitch, alter, '', ''
+        return pitch, alter, '', '', acc
 
     def getNoteDecos (s, n):
         decos = s.nextdecos             # decorations encountered so far
@@ -1058,9 +1059,10 @@ class MusicXml:
             s.nid = acc[0] + acc [1] if type (acc) == tuple_type else acc
             s.nid += step + (-oct*',' if oct<0 else oct*"'")        # current ABC note for error messages
             if type (acc) == tuple_type: acc = s.decTupAcc (acc)    # microtonal accidentals
-            pitch, alter, midi, notehead = s.mkPitch (acc, step, oct, lev + 1)
+            pitch, alter, midi, notehead, acc53 = s.mkPitch (acc, step, oct, lev + 1)
             if midi: acc = ''       # erase accidental for percussion notes
             addElem (nt, pitch, lev + 1)
+            if s.mus53 and '.' in alter: acc = acc53    # force accidentals everywhere!
         if s.ntup >= 0:                 # modify duration for tuplet notes
             dvs = dvs * s.tmden // s.tmnum
         if dvs:
@@ -2049,9 +2051,12 @@ class MusicXml:
                 addElem (misc, mf, lev + 1)
         if mf != 0: addElem (parent, misc, lev)
 
-    def parse (s, abc_string, rOpt=False, bOpt=False, fOpt=False):
+    def parse (s, abc_string, rOpt=False, bOpt=False, fOpt=False, mOpt=False):
         abctext = abc_string.replace ('[I:staff ','[I:staff')  # avoid false beam breaks
-        s.reset (fOpt)
+        s.reset (fOpt, mOpt)
+        if s.mus53: # redefine accidentals to those that are playable by musescore
+            xs = {'_1':'flat-1', '_4':'flat-4', '^1':'sharp-1', '^5':'sharp-5'}
+            for a, v in xs.items (): mxm.accTab [53][a] = v
         header, voices = splitHeaderVoices (abctext)
         ps = []
         try:
@@ -2183,8 +2188,8 @@ def xml2mxl (pad, fnm, data):   # write xml data to compressed .mxl file
     f.close ()
     info ('%s written' % outfile, warn=0)
 
-def convert (pad, fnm, abc_string, mxl, rOpt=False, tOpt=False, bOpt=False, fOpt=False):  # not used, backwards compatibility
-    score = mxm.parse (abc_string, rOpt, bOpt, fOpt)
+def convert (pad, fnm, abc_string, mxl, rOpt=False, tOpt=False, bOpt=False, fOpt=False, mOpt=False):  # not used, backwards compatibility
+    score = mxm.parse (abc_string, rOpt, bOpt, fOpt, mOpt)
     writefile (pad, fnm, '', score, mxl, tOpt)
 
 def writefile (pad, fnm, fnmNum, xmldoc, mxlOpt, tOpt=False):
@@ -2234,7 +2239,7 @@ def getXmlScores (abc_string, skip=0, num=1, rOpt=False, bOpt=False, fOpt=False)
     return [fixDoctype (xml_doc) for xml_doc in
         getXmlDocs (abc_string, skip=0, num=1, rOpt=False, bOpt=False, fOpt=False)]
 
-def getXmlDocs (abc_string, skip=0, num=1, rOpt=False, bOpt=False, fOpt=False): # added by David Randolph
+def getXmlDocs (abc_string, skip=0, num=1, rOpt=False, bOpt=False, fOpt=False, mOpt=False): # added by David Randolph
     xml_docs = []
     abctext = expand_abc_include (abc_string)
     fragments = re.split (r'^\s*X:', abctext, flags=re.M)
@@ -2246,7 +2251,7 @@ def getXmlDocs (abc_string, skip=0, num=1, rOpt=False, bOpt=False, fOpt=False): 
         if itune >= skip + num: break
         tune = preamble + 'X:' + tune       # restore preamble before each tune
         try:                                # convert string abctext -> file pad/fnmNum.xml
-            score = mxm.parse (tune, rOpt, bOpt, fOpt)
+            score = mxm.parse (tune, rOpt, bOpt, fOpt, mOpt)
             ds = list (score.iter ('duration')) # need to iterate twice
             ss = [int (d.text) for d in ds]
             deler = reduce (ggd, ss + [21]) # greatest common divisor of all durations
@@ -2278,6 +2283,7 @@ if __name__ == '__main__':
     parser.add_option ("-b", action="store_true", help="line break at EOL", default=False)
     parser.add_option ("--meta", action="store", help="map infofields to XML metadata, MAP = R:poet,Z:lyricist,N:...", default='', metavar='MAP')
     parser.add_option ("-f", action="store_true", help="force string/fret allocations for tab staves", default=False)
+    parser.add_option ("--mus53", action="store_true", help="generate makam accidentals playable by musescore", default=False)
     options, args = parser.parse_args ()
     if len (args) == 0: parser.error ('no input file given')
     pad = options.o
@@ -2314,7 +2320,7 @@ if __name__ == '__main__':
             continue
         abctext = readfile (fnmext)
         skip, num = options.m
-        xml_docs = getXmlDocs (abctext, skip, num, options.r, options.b, options.f)
+        xml_docs = getXmlDocs (abctext, skip, num, options.r, options.b, options.f, options.mus53)
         for itune, xmldoc in enumerate (xml_docs):
             fnmNum = '%02d' % (itune + 1) if len (xml_docs) > 1 else ''
             writefile (pad, fnm, fnmNum, xmldoc, options.mxl, options.t)
