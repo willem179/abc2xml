@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 110
+VERSION = 111
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -787,6 +787,23 @@ def reduceMids (parts, vidsnew, midiInst):       # remove redundant instruments 
             for e in part.findall ('measure/note/instrument'):
                 id = e.get ('id')                   # replace all redundant instrument Id's
                 if id in repls: e.set ('id', repls [id])
+
+def mus53Accidentals (part):        # replace Arel-Ezgi accidentals by superscripted normal ones, playable by musescore
+    ns = list ('CDEFGAB')
+    accs = {'quarter-flat':'flat-1', 'slash-flat':'flat-4', 'quarter-sharp':'sharp-1', 'slash-quarter-sharp':'sharp-5'}
+    for n in part.findall ('measure/note'):
+        for a in n.findall ('accidental'):
+            p = n.find ('pitch/step')
+            ix = ns.index (p.text)
+            if a.text in accs: a.text = accs [a.text]
+            if a.text == 'slash-sharp': # has no superscripted equivalent
+                a.text = 'flat-1'       # replace with flat-1 of one step up
+                p.text = ns [ix + 1] if ix < 6 else ns [0]
+            if a.text == 'double-slash-flat': # has no superscripted equivalent
+                a.text = 'sharp-1'      # replace with sharp-1 of one step down
+                p.text = ns [ix - 1] if ix > 0 else ns [6]
+    for a in part.findall ('measure/attributes/key/key-accidental'):
+        if a.text in accs: a.text = accs [a.text]
 
 class stringAlloc:
     def __init__ (s):
@@ -2054,9 +2071,6 @@ class MusicXml:
     def parse (s, abc_string, rOpt=False, bOpt=False, fOpt=False, mOpt=False):
         abctext = abc_string.replace ('[I:staff ','[I:staff')  # avoid false beam breaks
         s.reset (fOpt, mOpt)
-        if s.mus53: # redefine accidentals to those that are playable by musescore
-            xs = {'_1':'flat-1', '_4':'flat-4', '^1':'sharp-1', '^5':'sharp-5'}
-            for a, v in xs.items (): mxm.accTab [53][a] = v
         header, voices = splitHeaderVoices (abctext)
         ps = []
         try:
@@ -2150,7 +2164,9 @@ class MusicXml:
 
         partlist = s.mkPartlist (vids, partAttr, lev + 1)
         addElem (score, partlist, lev + 1)
-        for ip, part in enumerate (parts): addElem (score, part, lev + 1)
+        for ip, part in enumerate (parts):
+            if s.mus53: mus53Accidentals (part) # replace Arel-Ezgi accidentals by superscripted normal ones, playable by musescore
+            addElem (score, part, lev + 1)
 
         return score
 
