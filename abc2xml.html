@@ -105,7 +105,15 @@ For example (Linux):
 <pre>&gt; cat test.abc | abc2xml.py -o. -</pre>
 does the same as
 <pre>&gt; abc2xml.py -o. test.abc</pre>
-
+</li>
+<li>Option <b>--mus53</b> makes a score with makam accidentals playable (at the right pitches)
+by MuseScore. It replaces Arel-Ezgi accidentals by superscripted
+normal ones. These superscriped accidentals are played at the correct
+pitch by MuseScore. In addition, this option adds explicit notated accidentals to
+each and every note that was altered, either by the key or by a previous
+alteration in the same measure. This is necessary because MuseScore ignores
+the normal accidental rules for all microtonal accidentals, whether
+temporary or in the key.
 </li>
 </ul>
 <h3>Download</h3>

@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 110
+VERSION = 111
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -788,6 +788,12 @@ def reduceMids (parts, vidsnew, midiInst):       # remove redundant instruments 
                 id = e.get ('id')                   # replace all redundant instrument Id's
                 if id in repls: e.set ('id', repls [id])
 
+def scanEdo (abctxt):
+    ri = re.findall (r'[_^](\d)[a-gA-G]', abctxt)
+    rf = re.findall (r'[_^](\d+/\d+)[a-gA-G]', abctxt)
+    t = 53 if len (ri + rf) > 0 else 12
+    return t
+
 class stringAlloc:
     def __init__ (s):
         s.snaarVrij = []    # [[(t1, t2) ...] for each string ]
@@ -931,12 +937,16 @@ class MusicXml:
         if acc == '': return ''
         if acc in regacc: return regacc [acc]
         if s.edo == 53 and acc in reg53: return reg53 [acc]
+        edo = 36 if acc.endswith ('u') else s.edo
+        acc = acc.replace ('u','')
         teken = -1 if acc[0] == '_' else 1
-        n = teken * int (acc[1:]) * 12 / s.edo
+        n = teken * int (acc[1:]) * 12 / edo
         return str (round (n, 3))
 
     def getAcc (s, acc):
-        if acc in s.accTab [s.edo]: return s.accTab [s.edo][acc]
+        edo = 36 if acc.endswith ('u') else s.edo
+        acc = acc.replace ('u','')
+        if acc in s.accTab [edo]: return s.accTab [edo][acc]
         if acc in s.accTab [12]: return s.accTab [12][acc]
         info ('error: unknown accidental %s in note: %s voice: %s, part: %s' % (acc, s.nid, s.vid, s.pid))
         return 'natural'
@@ -949,7 +959,7 @@ class MusicXml:
             n, m = map (int, fraq.split ('_'))
             n, m = simplify (n, m)
             if   m == 53: acc = acc + str (n // 12)
-            elif m == 3: acc = acc + str (n)
+            elif m == 3: acc = acc + str (n) + 'u' # markeer als up/down
             elif n == 1 and m == 1: pass
             elif n == 1 and m == 2: acc = acc + str (n)
             else:
@@ -2054,6 +2064,7 @@ class MusicXml:
     def parse (s, abc_string, rOpt=False, bOpt=False, fOpt=False, mOpt=False):
         abctext = abc_string.replace ('[I:staff ','[I:staff')  # avoid false beam breaks
         s.reset (fOpt, mOpt)
+        s.edo = scanEdo (abctext)   # look for fractional/integer accidentals
         if s.mus53: # redefine accidentals to those that are playable by musescore
             xs = {'_1':'flat-1', '_4':'flat-4', '^1':'sharp-1', '^5':'sharp-5'}
             for a, v in xs.items (): mxm.accTab [53][a] = v
