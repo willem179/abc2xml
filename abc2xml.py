@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 111
+VERSION = 112
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -865,6 +865,38 @@ class MusicXml:
     metaMap = {'C':'composer'}  # mapping of composer is fixed
     metaTypes = {'composer':1,'lyricist':1,'poet':1,'arranger':1,'translator':1, 'rights':1} # valid MusicXML meta data types
     tuningDef = 'E2,A2,D3,G3,B3,E4'.split (',') # default string tuning (guitar)
+    inst_tb = ["acoustic_grand_piano", "bright_acoustic_piano", "electric_grand_piano",
+        "honkytonk_piano", "electric_piano_1", "electric_piano_2", "harpsichord", "clavinet", "celesta",
+        "glockenspiel", "music_box", "vibraphone", "marimba", "xylophone", "tubular_bells", "dulcimer",
+        "drawbar_organ", "percussive_organ", "rock_organ", "church_organ", "reed_organ", "accordion",
+        "harmonica", "tango_accordion", "acoustic_guitar_nylon", "acoustic_guitar_steel",
+        "electric_guitar_jazz", "electric_guitar_clean", "electric_guitar_muted", "overdriven_guitar",
+        "distortion_guitar", "guitar_harmonics", "acoustic_bass", "electric_bass_finger", 
+        "electric_bass_pick", "fretless_bass", "slap_bass_1", "slap_bass_2", "synth_bass_1",
+        "synth_bass_2", "violin", "viola", "cello", "contrabass", "tremolo_strings", "pizzicato_strings",
+        "orchestral_harp", "timpani", "string_ensemble_1", "string_ensemble_2", "synth_strings_1",
+        "synth_strings_2", "choir_aahs", "voice_oohs", "synth_choir", "orchestra_hit", "trumpet",
+        "trombone", "tuba", "muted_trumpet", "french_horn", "brass_section", "synth_brass_1",
+        "synth_brass_2", "soprano_sax", "alto_sax", "tenor_sax", "baritone_sax", "oboe", "english_horn",
+        "bassoon", "clarinet", "piccolo", "flute", "recorder", "pan_flute", "blown_bottle", "shakuhachi",
+        "whistle", "ocarina", "lead_1_square", "lead_2_sawtooth", "lead_3_calliope", "lead_4_chiff",
+        "lead_5_charang", "lead_6_voice", "lead_7_fifths", "lead_8_bass__lead", "pad_1_new_age",
+        "pad_2_warm", "pad_3_polysynth", "pad_4_choir", "pad_5_bowed", "pad_6_metallic", "pad_7_halo",
+        "pad_8_sweep", "fx_1_rain", "fx_2_soundtrack", "fx_3_crystal", "fx_4_atmosphere",
+        "fx_5_brightness", "fx_6_goblins", "fx_7_echoes", "fx_8_scifi", "sitar", "banjo", "shamisen",
+        "koto", "kalimba", "bagpipe", "fiddle", "shanai", "tinkle_bell", "agogo", "steel_drums",
+        "woodblock", "taiko_drum", "melodic_tom", "synth_drum", "reverse_cymbal", "guitar_fret_noise",
+        "breath_noise", "seashore", "bird_tweet", "telephone_ring", "helicopter", "applause","gunshot"]
+    perc_tb = ["high_q", "slap", "scratch_push", "scratch_pull", "sticks", "square_click", "metronome_click",
+        "metronome_bell", "bass_drum_2", "bass_drum_1", "side_stick", "snare_drum_1", "hand_clap",
+        "snare_drum_2", "low_tom_2", "closed_hi-hat", "low_tom_1", "pedal_hi-hat", "mid_tom_2",
+        "open_hi-hat", "mid_tom_1", "high_tom_2", "crash_cymbal_1", "high_tom_1", "ride_cymbal_1",
+        "chinese_cymbal", "ride_bell", "tambourine", "splash_cymbal", "cowbell", "crash_cymbal_2",
+        "vibra_slap", "ride_cymbal_2", "high_bongo", "low_bongo", "mute_high_conga", "open_high_conga",
+        "low_conga", "high_timbale", "low_timbale", "high_agogo", "low_agogo", "cabasa", "maracas",
+        "short_whistle", "long_whistle", "short_guiro", "long_guiro", "claves", "high_wood_block",
+        "low_wood_block", "mute_cuica", "open_cuica", "mute_triangle", "open_triangle", "shaker",
+        "jingle_bell", "belltree", "castanets", "mute_surdo", "open_surdo"]
 
     def __init__ (s):
         s.pageFmtCmd = []   # set by command line option -p
@@ -1777,11 +1809,18 @@ class MusicXml:
     def mkScorePart (s, id, vids_p, partAttr, lev):
         def mkInst (instId, vid, midchan, midprog, midnot, vol, pan, lev):
             si = E.Element ('score-instrument', id=instId)
-            pnm = partAttr.get (vid, [''])[0]   # part name if present
-            addElemT (si, 'instrument-name', pnm or 'dummy', lev + 2)   # MuseScore needs a name
+            try: imidprg = int (midprog)
+            except: imidprg = -1
+            if imidprg < 0 or imidprg >= len (s.inst_tb): instnm = 'no name'
+            else: instnm = s.inst_tb [imidprg]
+            if midchan == '10': 
+                iperc = int (midnot) - 27
+                if iperc < 0 or iperc >= len (s.perc_tb) : instnm = 'no name'
+                else: instnm = s.perc_tb [iperc]
+            addElemT (si, 'instrument-name', instnm, lev + 2)   # MuseScore needs a name
             mi = E.Element ('midi-instrument', id=instId)
             if midchan: addElemT (mi, 'midi-channel', midchan, lev + 2)
-            if midprog: addElemT (mi, 'midi-program', str (int (midprog) + 1), lev + 2) # compatible with abc2midi
+            if imidprg >= 0: addElemT (mi, 'midi-program', str (imidprg + 1), lev + 2) # compatible with abc2midi
             if midnot:  addElemT (mi, 'midi-unpitched', str (int (midnot) + 1), lev + 2)
             if vol: addElemT (mi, 'volume', '%.2f' % (int (vol) / 1.27), lev + 2)
             if pan: addElemT (mi, 'pan', '%.2f' % (int (pan) / 127. * 180 - 90), lev + 2)
