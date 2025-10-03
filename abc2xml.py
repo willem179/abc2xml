@@ -22,7 +22,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 112
+VERSION = 113
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -635,7 +635,7 @@ def mergeMeasure (m1, m2, slur_offset, voice_offset, rOpt, is_grand=0, is_overla
     dur1 = sum (int (n.find ('duration').text) for n in ns
                 if n.find ('grace') == None and n.find ('chord') == None)
     dur1 -= sum (int (b.text) for b in m1.findall ('backup/duration'))
-    repbar, nns, es = 0, 0, []  # nns = number of real notes in m2
+    repbar, nns, es = None, 0, []  # nns = number of real notes in m2
     for e in list (m2): # scan all elements of m2
         if e.tag == 'attributes':
             if not is_grand: continue # no attribute merging for normal voices
@@ -650,7 +650,7 @@ def mergeMeasure (m1, m2, slur_offset, voice_offset, rOpt, is_grand=0, is_overla
             addElem (m1, b, level=3)
             addElemT (b, 'duration', str (dur1), level=4)
         for e in es: addElem (m1, e, level=3)   # merge buffered elements of m2
-    elif is_overlay and repbar: addElem (m1, repbar, level=3)   # merge repeat in empty overlay
+    elif is_overlay and repbar != None: addElem (m1, repbar, level=3)   # merge repeat in empty overlay
 
 def mergePartList (parts, rOpt, is_grand=0):    # merge parts, make grand staff when is_grand true
 
@@ -1358,7 +1358,7 @@ class MusicXml:
             return
         bbrk = s.grcbbrk or n.bbrk.t[0] or den < 32
         s.grcbbrk = False
-        if not s.prevNote:  pbm = None
+        if s.prevNote == None:  pbm = None
         else:               pbm = s.prevNote.find ('beam')
         bm = E.Element ('beam', number='1')
         bm.text = 'begin'
@@ -1375,7 +1375,7 @@ class MusicXml:
             s.prevNote = nt
 
     def stopBeams (s):
-        if not s.prevNote: return
+        if s.prevNote == None: return
         pbm = s.prevNote.find ('beam')
         if pbm != None:
             if pbm.text == 'begin':
