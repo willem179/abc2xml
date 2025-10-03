@@ -14,15 +14,11 @@ See the Lesser GNU General Public License for more details. <http://www.gnu.org/
 '''
 
 from functools import reduce
-from pyparsing import Word, OneOrMore, Optional, Literal, NotAny, MatchFirst
-from pyparsing import Group, oneOf, Suppress, ZeroOrMore, Combine, FollowedBy
-from pyparsing import srange, CharsNotIn, StringEnd, LineEnd, White, Regex
-from pyparsing import nums, alphas, alphanums, ParseException, Forward
 try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 113
+VERSION = 114
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -42,6 +38,7 @@ else:
     stdin = sys.stdin
 
 info_list = []  # diagnostic messages
+debug = 0
 def info (s, warn=1):
     x = (warn and '-- ' or '') + s
     info_list.append (x + '\n')         # collect messages
@@ -55,27 +52,265 @@ def getInfo (): # get string of diagnostic messages, then clear messages
     info_list = []
     return xs
 
+#-----------------------------------------------------------------
+# Functions and Classes for evaluating parsing expressions
+#-----------------------------------------------------------------
+
+class G:
+    loc = 0
+    zonderwit = 0
+    str = ''
+    prevloc = 0     # remember previous match position of a note/rest
+
+def setLoc (n):
+    G.loc = n
+
+def setStr (str):
+    G.str = str
+    G.prevloc = 0
+
+def pas (regex):    # regex => Gram (str => None | [str], str))
+    def f (str):
+        lengte = len (str)
+        if G.zonderwit: str = str.lstrip ()  # verwijder spaties voor het passen
+        dlen = lengte - len (str)           # aantal verwijderde spaties
+        r = re.match (regex, str)
+        if r:
+            setLoc (G.loc + r.end () + dlen) # gloc is index in de reeks met spaties
+            return [r.group (0)], str [r.end():]
+        else: return None, str
+    return Gram (f)
+
+def plus (g1, g2):  # (Gram, Gram) => Gram (str => None | [str], str))
+    def f (str):
+        r1, rest1 = g1.parse (str)
+        if (r1 != None):
+            r2, rest2 = g2.parse (rest1)
+            if r2 != None: return r1 + r2, rest2
+            else: return None, str
+        else: return None, str
+    return Gram (f)
+
+def Optional (g1, d = None):   # (Gram, str) => Gram (str => [str], str)
+    if type (g1) == str: g1 = Literal (g1)
+    def f (str):
+        r, rest = g1.parse (str)
+        if r != None: return r, rest
+        else: return [d] if d != None else [], str
+    return Gram (f)
+
+def ZeroOrMore (g1):
+    if type (g1) == str: g1 = Literal (g1)
+    def f (str):
+        r1, rest1 = g1.parse (str)
+        if r1 != None:
+            r2, rest2 = ZeroOrMore (g1).parse (rest1)
+            return r1 + r2, rest2
+        else: return [], str
+    return Gram (f)
+
+def OneOrMore (g1):
+    if type (g1) == str: g1 = Literal (g1)
+    def f (str):
+        r1, rest1 = g1.parse (str)
+        if r1 != None:
+            r2, rest2 = ZeroOrMore (g1).parse (rest1)
+            return r1 + r2, rest2
+        else: return None, str
+    return Gram (f)
+
+def alt (g1, g2):
+    def f (str):
+        r1, rest1 = g1.parse (str)
+        if r1 != None: return r1, rest1
+        else:
+            r2, rest2 = g2.parse (str)
+            if r2 != None: return r2, rest2
+            else: return None, str
+    return Gram (f)
+
+def langste (g1, g2):
+    def f (str):
+        r1, rest1 = g1.parse (str)
+        if r1 != None:
+            setLoc (g1.beg) # zelfde begin voor 2e pas
+            r2, rest2 = g2.parse (str)
+            if r2 != None:  # gloc staat op g2.end
+                if g2.end > g1.end: # neem de langste passing
+                    return r2, rest2
+                else:       # gloc op g1.end zetten
+                    setLoc (g1.end)
+                    return r1, rest1
+                return (r2, rest2) if g2.paslen > g1.paslen else (r1, rest1)
+            else: return r1, rest1
+        else:
+            r2, rest2 = g2.parse (str)
+            if r2 != None: return r2, rest2
+            else: return None, str
+    return Gram (f)
+
+def Group (g1):
+    def f (str):
+        r, rest = g1.parse (str)
+        if r != None: return [r], rest
+        else: return None, str
+    return Gram (f)
+
+def Combine (g1):
+    def f (str):
+        lengte = len (str)
+        str = str.lstrip (' \t\n')  # verwijder spaties voor het passen (alleen gewone spaties!)
+        dlen = lengte - len (str)   # aantal verwijderde spaties
+        rs, rest = g1.zonderWit (False).parse (str) # spaties significant in g1
+        if rs != None:
+            setLoc (G.loc + dlen)   # gloc is index in de reeks met spaties
+            r = reduce (lambda a, b: a + b, rs)
+            return [r], rest
+        else: return None, str
+    return Gram (f)
+
+def oneOf (keus):
+    def f (str):
+        lengte = len (str)
+        if G.zonderwit: str = str.lstrip ()
+        dlen = lengte - len (str)
+        ts = keus.split ();
+        ts.sort (reverse = True, key = lambda x: len (x)) # de langste eerst
+        for t in ts:
+            if str.startswith (t):
+                setLoc (G.loc + len (t) + dlen)
+                return [t], str [len (t):]
+        return None, str
+    return Gram (f)
+
+def CharsNotIn (reeks, exact=-1):
+    def f (str):
+        lengte = len (str)
+        if G.zonderwit: str = str.lstrip ()  # verwijder spaties voor het passen
+        dlen = lengte - len (str)           # aantal verwijderde spaties
+        r = ''
+        while len (str) > 0 and len (r) != exact and str[0] not in reeks:
+            r += str[0]
+            str = str [1:]
+        if len (r) > 0 and (len (r) == exact or exact == -1): 
+            setLoc (G.loc + len (r) + dlen) # gloc is index in de reeks met spaties
+            return [r], str
+        else: return None, str
+    return Gram (f)
+
+def Suppress (g1):
+    if type (g1) == str: g1 = Literal (g1)
+    def f (str):
+        r1, rest1 = g1.parse (str)
+        if r1 != None: return [], rest1
+        else: return None, str
+    return Gram (f)
+
+def FollowedBy (g1):
+    if type (g1) == str: g1 = Literal (g1)
+    def f (str):
+        begin = G.loc   # echt ontleden maar G.loc niet opschuiven
+        r1, rest1 = g1.parse (str)
+        setLoc (begin)  # terug naar begin, want uitdrukking wordt later nogmaals ontleed
+        if r1 != None: return [], str
+        else: return None, str
+    return Gram (f)
+
+def Literal (str):
+    xs = ['\\' + x if x in '[$().|*+' else x for x in str]
+    return pas (''.join (xs))
+
+def StringEnd ():
+    def f (str):
+        g1 = pas (r'$')
+        r, rest = g1.parse (str)
+        if r != None: r = []
+        return r, rest
+    return Gram (f)
+
+class Gram:
+    def __init__ (self, fa):
+        self.f = fa
+        self.laatweg = 0
+        self.transform = None
+        self.zw = None
+        self.gwitprv = None
+        self.beg = 0
+        self.end = 0
+    def parseString (self, str):
+        setLoc (0)
+        setStr (str)
+        r, rest = self.parse (str) 
+        if r == None:   # grammatica faalt als geheel
+            foutreeks = str [self.beg : self.beg + 40]
+            raise Exception ('*** cannot parse: "%s" ***' % foutreeks)
+        return r
+    def parse (self, str):
+        if self.zw != None:
+            self.gwitprv = G.zonderwit   # vorige toestand bewaren
+            G.zonderwit = self.zw        # de nieuwe toestand
+        self.beg = G.loc         # beginindex van het passen
+        r, rest = self.f (str)  # het passen
+        if self.laatweg and r != None: r = []
+        if self.zw != None:     # vorige toestand herstellen
+            G.zonderwit = self.gwitprv
+        self.end = G.loc         # eindindex van het passen
+        if r != None and self.transform:
+            r = Res (r, self.beg, self.end)
+            r = self.transform (r)
+        if r == None: setLoc (self.beg) # herstel de tekenindex na falen
+        return r, rest
+    def setParseAction (self, aktie):
+        self.transform = aktie
+        return self
+    def zonderWit (self, b=True):
+        self.zw = b
+        return self
+    def suppress (self):
+        self.laatweg = 1
+        return self
+    def __add__ (self, other): return plus (self, other)
+    def __or__ (self, other):  return alt  (self, other)
+    def __xor__ (self, other): return langste (self, other)
+    def __invert__ (self):
+        def f (str):
+            r, rest = self.parse (str)
+            if r != None: return None, str
+            else: return [], str
+        return Gram (f)
+
+class Res (list):
+    def __init__ (s, xs, beg_p, end_p):
+        super().__init__(xs)
+        s.beg = beg_p
+        s.end = end_p
+
+#-----------------------------------------------------------------
+# Parsing Expression Grammar for ABC 
+#-----------------------------------------------------------------
+
 def abc_grammar ():     # header, voice and lyrics grammar for ABC
     #-----------------------------------------------------------------
     # expressions that catch and skip some syntax errors (see corresponding parse expressions)
     #-----------------------------------------------------------------
-    b1 = Word (u"-,'<>\u2019#", exact=1)    # catch misplaced chars in chords
-    b2 = Regex ('[^H-Wh-w~=]*')             # same in user defined symbol definition
-    b3 = Regex ('[^=]*')                    # same, second part
+    b1 = pas (r"[-,'<>\u2019#]")    # catch misplaced chars in chords
+    b2 = pas (r'[^H-Wh-w~=]*')      # same in user defined symbol definition
+    b3 = pas (r'[^=]*')             # same, second part
 
     #-----------------------------------------------------------------
     # ABC header (field_str elements are matched later with reg. epr's)
     #-----------------------------------------------------------------
 
-    number = Word (nums).setParseAction (lambda t: int (t[0]))
-    field_str = Regex (r'[^]]*')  # match anything until end of field
-    field_str.setParseAction (lambda t: t[0].strip ())  # and strip spacing
+    digits = pas (r'\d+')
+    number = pas (r'\d+').setParseAction (lambda t: list (map (int, t)))
+    field_str = pas (r'[^]]*')      # match anything until end of field
+    field_str.setParseAction (lambda t: [t[0].strip ()])  # and strip spacing
 
-    userdef_symbol  = Word (srange ('[H-Wh-w~]'), exact=1)
+    userdef_symbol  = pas (r'[H-Wh-w~]')
     fieldId = oneOf ('K L M Q P I T C O A Z N G H R B D F S E r Y') # info fields
     X_field = Literal ('X') + Suppress (':') + field_str
     U_field = Literal ('U') + Suppress (':') + b2 + Optional (userdef_symbol, 'H') + b3 + Suppress ('=') + field_str
-    V_field = Literal ('V') + Suppress (':') + Word (alphanums + '_') + field_str
+    V_field = Literal ('V') + Suppress (':') + pas (r'\w+') + field_str
     inf_fld = fieldId + Suppress (':') + field_str
     ifield = Suppress ('[') + (X_field | U_field | V_field | inf_fld) + Suppress (']')
     abc_header = OneOrMore (ifield) + StringEnd ()
@@ -84,15 +319,15 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     # I:score with recursive part groups and {* grand staff marker
     #---------------------------------------------------------------------------------
 
-    voiceId = Suppress (Optional ('*')) + Word (alphanums + '_')
+    voiceId = Suppress (Optional ('*')) + pas (r'\w+')
     voice_gr = Suppress ('(') + OneOrMore (voiceId | Suppress ('|')) + Suppress (')')
     simple_part = voiceId | voice_gr | Suppress ('|')
     grand_staff = oneOf ('{* {') + OneOrMore (simple_part) + Suppress ('}')
-    part = Forward ()
+    part = Gram (None)   # de functie wordt verderop toegekend
     part_seq = OneOrMore (part | Suppress ('|'))
     brace_gr = Suppress ('{') + part_seq + Suppress ('}')
     bracket_gr = Suppress ('[') + part_seq + Suppress (']')
-    part <<= MatchFirst (simple_part | grand_staff | brace_gr | bracket_gr | Suppress ('|'))
+    part.f = (simple_part | grand_staff | brace_gr | bracket_gr | Suppress ('|')).f
     abc_scoredef = Suppress (oneOf ('staves score')) + OneOrMore (part)
 
     #----------------------------------------
@@ -103,17 +338,17 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     extend_note = Literal ('_')
     measure_end = Literal ('|')
     syl_str     = CharsNotIn ('*-_| \t\n\\]')
-    syl_chars   = Combine (OneOrMore (syl_str | Regex (r'\\.')))
-    white       = Word (' \t')
+    syl_chars   = Combine (OneOrMore (syl_str | pas (r'\\.')))
+    white       = pas (r'[ \t]+')
     syllable    = syl_chars + Optional ('-')
-    lyr_elem    = (syllable | skip_note | extend_note | measure_end) + Optional (white).suppress ()
-    lyr_line    = Optional (white).suppress () + ZeroOrMore (lyr_elem)
+    lyr_elem    = (syllable | skip_note | extend_note | measure_end) + Suppress (Optional (white))
+    lyr_line    = Suppress (Optional (white)) + ZeroOrMore (lyr_elem)
     
-    syllable.setParseAction (lambda t: pObj ('syl', t))
-    skip_note.setParseAction (lambda t: pObj ('skip', t))
-    extend_note.setParseAction (lambda t: pObj ('ext', t))
-    measure_end.setParseAction (lambda t: pObj ('sbar', t))
-    lyr_line_wsp = lyr_line.leaveWhitespace ()   # parse actions must be set before calling leaveWhitespace
+    syllable.setParseAction (lambda t: [pObj ('syl', t)])
+    skip_note.setParseAction (lambda t: [pObj ('skip', t)])
+    extend_note.setParseAction (lambda t: [pObj ('ext', t)])
+    measure_end.setParseAction (lambda t: [pObj ('sbar', t)])
+    lyr_line_wsp = lyr_line.zonderWit (False)
 
     #---------------------------------------------------------------------------------
     # ABC voice (not white space sensitive, beams detected in note/rest parse actions)
@@ -125,15 +360,15 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     fld_or_lyr = inline_field | lyr_blk # inline field or block of lyric verses
 
     note_length = Optional (number, 1) + Group (ZeroOrMore ('/')) + Optional (number, 2)
-    octaveHigh = OneOrMore ("'").setParseAction (lambda t: len(t))
-    octaveLow = OneOrMore (',').setParseAction (lambda t: -len(t))
+    octaveHigh = OneOrMore ("'").setParseAction (lambda t: [len (t)])
+    octaveLow = OneOrMore (',').setParseAction (lambda t: [-len (t)])
     octave  = octaveHigh | octaveLow
 
     basenote = oneOf ('C D E F G A B c d e f g a b y')  # includes spacer for parse efficiency
-    alteration = Optional (Word (nums), '0') + Optional (Word ('/'), '') +  Optional (Word (nums), '')
+    alteration = Optional (digits, '0') + Optional (pas (r'/+'), '') +  Optional (digits, '')
     accidental = oneOf ('^^ __ ^ _ =') + alteration
     rest_sym  = oneOf ('x X z Z')
-    slur_beg = oneOf ("( (, (' .( .(, .('") + ~Word (nums)    # no tuplet_start
+    slur_beg = oneOf ("( (, (' .( .(, .('") + ~digits      # no tuplet_start
     slur_ends = OneOrMore (oneOf (') .)'))
 
     long_decoration = Combine (oneOf ('! +') + CharsNotIn ('!+ \n') + oneOf ('! +'))
@@ -148,7 +383,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     note = pitch + note_length + Optional (tie) + Optional (slur_ends)
     dec_note = Optional (decorations) + pitch + note_length + Optional (tie) + Optional (slur_ends)
     chord_note = dec_note | rest | b1
-    grace_notes = Forward ()
+    grace_notes = Gram (None)   # de functie wordt verderop toegekend
     chord = Suppress ('[') + OneOrMore (chord_note | grace_notes) + Suppress (']') + note_length + Optional (tie) + Optional (slur_ends)
     stem = note | chord | rest
 
@@ -161,7 +396,8 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
 
     acciaccatura    = Literal ('/')
     grace_stem      = Optional (decorations) + stem
-    grace_notes     <<= Group (Suppress ('{') + Optional (acciaccatura) + OneOrMore (grace_stem) + Suppress ('}'))
+    hulp = Group (Suppress ('{') + Optional (acciaccatura) + OneOrMore (grace_stem) + Suppress ('}'))
+    grace_notes.f   = hulp.f
 
     text_expression  = Optional (oneOf ('^ _ < > @'), '^') + Optional (CharsNotIn ('"'), "")
     chord_accidental = oneOf ('# b =')
@@ -180,26 +416,26 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     chord_sym        = chordsym + Optional (Literal ('(') + CharsNotIn (')') + Literal (')')).suppress ()
     chord_or_text    = Suppress ('"') + (chord_sym ^ text_expression) + Suppress ('"')
 
-    volta_nums = Optional ('[').suppress () + Combine (Word (nums) + ZeroOrMore (oneOf (', -') + Word (nums)))
-    volta_text = Literal ('[').suppress () + Regex (r'"[^"]+"')
+    volta_nums = Suppress (Optional ('[')) + Combine (digits + ZeroOrMore (oneOf (', -') + digits))
+    volta_text = Suppress (Literal ('[')) + pas (r'"[^"]+"')
     volta = volta_nums | volta_text
     invisible_barline = oneOf ('[|] []')
     dashed_barline = oneOf (': .|')
     double_rep = Literal (':') + FollowedBy (':')   # otherwise ambiguity with dashed barline
     voice_overlay = Combine (OneOrMore ('&'))
-    bare_volta = FollowedBy (Literal ('[') + Word (nums))   # no barline, but volta follows (volta is parsed in next measure)
-    bar_left = (oneOf ('[|: |: [: :') + Optional (volta)) | Optional ('|').suppress () + volta | oneOf ('| [|')
+    bare_volta = FollowedBy (Literal ('[') + digits)   # no barline, but volta follows (volta is parsed in next measure)
+    bar_left = (oneOf ('[|: |: [: :') + Optional (volta)) | Suppress (Optional ('|')) + volta | oneOf ('| [|')
     bars = ZeroOrMore (':') + ZeroOrMore ('[') + OneOrMore (oneOf ('| ]'))
     bar_right = invisible_barline | double_rep | Combine (bars) | dashed_barline | voice_overlay | bare_volta
     
-    errors =  ~bar_right + Optional (Word (' \n')) + CharsNotIn (':&|', exact=1)
+    errors =  ~bar_right + Optional (pas (r'[ \n]+')) + pas (r'[^:&|]')
     linebreak = Literal ('$') | ~decorations + Literal ('!')    # no need for I:linebreak !!!
-    element = fld_or_lyr | broken | decorations | stem | chord_or_text | grace_notes | tuplet_start | linebreak | errors
+    element =  fld_or_lyr | broken | decorations | stem | chord_or_text | grace_notes | tuplet_start | linebreak | errors
     measure      = Group (ZeroOrMore (inline_field) + Optional (bar_left) + ZeroOrMore (element) + bar_right + Optional (linebreak) + Optional (lyr_blk))
     noBarMeasure = Group (ZeroOrMore (inline_field) + Optional (bar_left) + OneOrMore (element) + Optional (linebreak) + Optional (lyr_blk))
-    abc_voice = ZeroOrMore (measure) + Optional (noBarMeasure | Group (bar_left)) + ZeroOrMore (inline_field).suppress () + StringEnd ()
+    abc_voice = ZeroOrMore (measure) + Optional (noBarMeasure | Group (bar_left)) + ZeroOrMore (Suppress (inline_field)) + StringEnd ()
 
-    abc_acclist = OneOrMore (Group (accidental + basenote)) # used in explicit key definition, like K:C ^F _1B _12/36G
+    abc_acclist = OneOrMore (Group (accidental + basenote)).zonderWit () # used in explicit key definition, like K:C ^F _1B _12/36G
 
     #----------------------------------------
     # I:percmap note [step] [midi] [note-head]
@@ -207,7 +443,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
 
     white2 = (white | StringEnd ()).suppress ()
     w3 = Optional (white2)
-    percid = Word (alphanums + '-')
+    percid = pas (r'[\w-]+')    # Word (alphanums + '-')
     step = basenote + Optional (octave, 0)
     pitchg = Group (Optional (accidental, '') + step + FollowedBy (white2))
     stepg = Group (step + FollowedBy (white2)) | Literal ('*')
@@ -216,48 +452,49 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     perc_wsp = Literal ('percmap') + w3 + pitchg + w3 + Optional (stepg, '*') + w3 + Optional (midi, '*') + w3 + nhd
 
     accidental.setParseAction (alterAction) # parse actions must be set before calling leaveWhitespace
-    abc_percmap = perc_wsp.leaveWhitespace ()
+    abc_percmap = perc_wsp.zonderWit (False)
 
     #----------------------------------------------------------------
     # Parse actions to convert all relevant results into an abstract
     # syntax tree where all tree nodes are instances of pObj
     #----------------------------------------------------------------
 
-    ifield.setParseAction (lambda t: pObj ('field', t))
-    grand_staff.setParseAction (lambda t: pObj ('grand', t, 1)) # 1 = keep ordered list of results
-    brace_gr.setParseAction (lambda t: pObj ('bracegr', t, 1))
-    bracket_gr.setParseAction (lambda t: pObj ('bracketgr', t, 1))
-    voice_gr.setParseAction (lambda t: pObj ('voicegr', t, 1))
-    voiceId.setParseAction (lambda t: pObj ('vid', t, 1))
+
+    ifield.setParseAction (lambda t: [pObj ('field', t)])
+    voiceId.setParseAction (lambda t: [pObj ('vid', t, 1)])
+    voice_gr.setParseAction (lambda t: [pObj ('voicegr', t, 1)])
+    grand_staff.setParseAction (lambda t: [pObj ('grand', t, 1)]) # 1 = keep ordered list of results
+    brace_gr.setParseAction (lambda t: [pObj ('bracegr', t, 1)])
+    bracket_gr.setParseAction (lambda t: [pObj ('bracketgr', t, 1)])
     abc_scoredef.setParseAction (lambda t: pObj ('score', t, 1))
-    note_length.setParseAction (lambda t: pObj ('dur', (t[0], (t[2] << len (t[1])) >> 1)))
-    chordsym.setParseAction (lambda t: pObj ('chordsym', t))
-    chord_root.setParseAction (lambda t: pObj ('root', t))
-    chord_kind.setParseAction (lambda t: pObj ('kind', t))
-    chord_degree.setParseAction (lambda t: pObj ('degree', t))
-    chord_bass.setParseAction (lambda t: pObj ('bass', t))
-    text_expression.setParseAction (lambda t: pObj ('text', t))
-    inline_field.setParseAction (lambda t: pObj ('inline', t))
-    lyr_fld.setParseAction (lambda t: pObj ('lyr_fld', t, 1))
-    lyr_blk.setParseAction (lambda t: pObj ('lyr_blk', t, 1)) # 1 = keep ordered list of lyric lines
-    grace_notes.setParseAction (doGrace)
-    acciaccatura.setParseAction (lambda t: pObj ('accia', t))
-    note.setParseAction (noteActn)
-    rest.setParseAction (restActn)
-    decorations.setParseAction (lambda t: pObj ('deco', t))
+    inline_field.setParseAction (lambda t: [pObj ('inline', t)])
+    lyr_fld.setParseAction (lambda t: [pObj ('lyr_fld', t, 1)])
+    lyr_blk.setParseAction (lambda t: [pObj ('lyr_blk', t, 1)]) # 1 = keep ordered list of lyric lines
+    note_length.setParseAction (lambda t: [pObj ('dur', (t[0], (t[2] << len (t[1])) >> 1))])
+    slur_ends.setParseAction (lambda t: [pObj ('slurs', t)])
     pizzicato.setParseAction (lambda t: ['!plus!']) # translate !+!
-    slur_ends.setParseAction (lambda t: pObj ('slurs', t))
-    chord.setParseAction (lambda t: pObj ('chord', t, 1))
+    decorations.setParseAction (lambda t: [pObj ('deco', t)])
+    tie.setParseAction (lambda t: [pObj ('tie', t)])
+    rest.setParseAction (restActn)
+    pitch.setParseAction (lambda t: [pObj ('pitch', t)])
+    note.setParseAction (noteActn)
     dec_note.setParseAction (noteActn)
-    tie.setParseAction (lambda t: pObj ('tie', t))
-    pitch.setParseAction (lambda t: pObj ('pitch', t))
+    chord.setParseAction (lambda t: [pObj ('chord', t, 1)])
+    broken.setParseAction (lambda t: [pObj ('broken', t)])
+    tuplet_start.setParseAction (lambda t: [pObj ('tup', t)])
+    grace_notes.setParseAction (doGrace)
+    acciaccatura.setParseAction (lambda t: [pObj ('accia', t)])
+    text_expression.setParseAction (lambda t: [pObj ('text', t)])
+    chordsym.setParseAction (lambda t: [pObj ('chordsym', t)])
+    chord_root.setParseAction (lambda t: [pObj ('root', t)])
+    chord_kind.setParseAction (lambda t: [pObj ('kind', t)])
+    chord_degree.setParseAction (lambda t: [pObj ('degree', t)])
+    chord_bass.setParseAction (lambda t: [pObj ('bass', t)])
     bare_volta.setParseAction (lambda t: ['|']) # return barline that user forgot
     dashed_barline.setParseAction (lambda t: ['.|'])
-    bar_right.setParseAction (lambda t: pObj ('rbar', t))
-    bar_left.setParseAction (lambda t: pObj ('lbar', t))
-    broken.setParseAction (lambda t: pObj ('broken', t))
-    tuplet_start.setParseAction (lambda t: pObj ('tup', t))
-    linebreak.setParseAction (lambda t: pObj ('linebrk', t))
+    bar_right.setParseAction (lambda t: [pObj ('rbar', t)])
+    bar_left.setParseAction (lambda t: [pObj ('lbar', t)])
+    linebreak.setParseAction (lambda t: [pObj ('linebrk', t)])
     measure.setParseAction (doMaat)
     noBarMeasure.setParseAction (doMaat)
     b1.setParseAction (errorWarn)
@@ -265,7 +502,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     b3.setParseAction (errorWarn)
     errors.setParseAction (errorWarn)
 
-    return abc_header, abc_voice, abc_scoredef, abc_percmap, abc_acclist
+    return abc_header.zonderWit (), abc_voice.zonderWit (), abc_scoredef.zonderWit (), abc_percmap, abc_acclist
 
 class pObj (object):    # every relevant parse result is converted into a pObj
     def __init__ (s, name, t, seq=0):   # t = list of nested parse results
@@ -299,46 +536,50 @@ class pObj (object):    # every relevant parse result is converted into a pObj
             else:                        xs.append (repr (x))   # pObj -> recursive call
         return '(' + s.name + ' ' +','.join (xs) + ')'
 
-global prevloc                  # global to remember previous match position of a note/rest
-prevloc = 0
 def detectBeamBreak (line, loc, t):
-    global prevloc              # location in string 'line' of previous note match
-    xs = line[prevloc:loc+1]    # string between previous and current note match
+    xs = line[G.prevloc:loc+1]    # string between previous and current note match
     xs = xs.lstrip ()           # first note match starts on a space!
     xs = re.sub (r'"[^"]*"','',xs)  # remove chords and annotations (because: may contain spaces)
-    prevloc = loc               # location in string 'line' of current note match
+    G.prevloc = loc               # location in string 'line' of current note match
     b = pObj ('bbrk', [' ' in xs])  # space somewhere between two notes -> beambreak
     t.insert (0, b)             # insert beambreak as a nested parse result
 
-def noteActn (line, loc, t):    # detect beambreak between previous and current note/rest
+def noteActn (t):    # detect beambreak between previous and current note/rest
     if 'y' in t[0].t: return [] # discard spacer
-    detectBeamBreak (line, loc, t)      # adds beambreak to parse result t as side effect
-    return pObj ('note', t)
+    detectBeamBreak (G.str, t.beg, t)      # adds beambreak to parse result t as side effect
+    if debug: print ('--noot', t.beg, t.end, repr (G.str [t.beg : t.end]))
+    return [pObj ('note', t)]
 
-def restActn (line, loc, t):    # detect beambreak between previous and current note/rest
-    detectBeamBreak (line, loc, t)  # adds beambreak to parse result t as side effect
-    return pObj ('rest', t)
+def restActn (t):    # detect beambreak between previous and current note/rest
+    detectBeamBreak (G.str, t.beg, t)    # adds beambreak to parse result t as side effect
+    if debug: print ('--rust', t.beg, t.end, repr (G.str [t.beg : t.end]))
+    return [pObj ('rest', t)]
 
 def alterAction (t):    # accidental, teller, slashes, noemer
     nsl = len (t[2])    # number of slashes
     if nsl == 0:        # no slash
-        if t[1] == '0': return t[0] # ^C
-        return t[0], t[1]           # ^2C
+        if t[1] == '0': return [t[0]] # ^C
+        return [(t[0], t[1])]           # ^2C
     else:               # default t[3] == 2
         if t[3]: d = t[3]
         else:    d = str (2 << (nsl - 1))   # / == /2, // == /4
-    return t[0], t[1].replace ('0','1') + '_' + d   # ^n_d
+    return [(t[0], t[1].replace ('0','1') + '_' + d)]   # ^n_d
 
-def errorWarn (line, loc, t):   # warning for misplaced symbols and skip them
+def errorWarn (t):
     if not t[0]: return []      # only warn if catched string not empty
     info ('**misplaced symbol: %s' % t[0], warn=0)
-    lineCopy = line [:]
+    lineCopy = G.str [:]
+    loc = t.end - 1 # de fout kan met spaties beginnen en is dan een string met de letter aan het eind
     if loc > 40:
-        lineCopy = line [loc - 40: loc + 40]
+        lineCopy = G.str [loc - 40: loc + 40]
         loc = 40
     info (lineCopy.replace ('\n', ' '), warn=0)
     info (loc * '-' + '^', warn=0)
     return []
+
+def debugAction (t, soort_pObj):    # voor regels met (soort_pObj) en zonder parseAction
+    print ('debug', t, t.beg, t.end, G.str [t.beg : t.end])
+    return [pObj (soort_pObj, t)] if soort_pObj else t
 
 #-------------------------------------------------------------
 # transformations of a measure (called by parse action doMaat)
@@ -430,8 +671,10 @@ def convertChord (t):   # convert chord to sequence of notes in musicXml-style
         del t[i]                                # remove chord itself
 
 def doMaat (t):             # t is a Group() result -> the measure is in t[0]
+    if debug: print ('--maat', t.beg, t.end, repr (G.str [t.beg : t.end]))
     convertBroken (t[0])    # remove all broken rhythms and convert to normal durations
     convertChord (t[0])     # replace chords by note sequences in musicXML style
+    return [t[0]]           # vergelijkbaar met pyparsing
 
 def doGrace (t):        # t is a Group() result -> the grace sequence is in t[0]
     convertChord (t[0]) # a grace sequence may have chords
@@ -1887,7 +2130,7 @@ class MusicXml:
             def midiVal (acc, step, oct):   # abc note -> midi note number
                 oct = (4 if step.upper() == step else 5) + int (oct)
                 return oct * 12 + [0,2,4,5,7,9,11]['CDEFGAB'.index (step.upper())] + {'^':1,'_':-1,'=':0}.get (acc, 0) + 12
-            p0, p1, p2, p3, p4 = abc_percmap.parseString (x).asList ()  # percmap, abc-note, display-step, midi, note-head
+            p0, p1, p2, p3, p4 = abc_percmap.parseString (x) # percmap, abc-note, display-step, midi, note-head
             acc, astep, aoct = p1
             nstep, noct = (astep, aoct) if p2 == '*' else p2
             if p3 == '*':                           midi = str (midiVal (acc, astep, aoct))
@@ -1959,7 +2202,7 @@ class MusicXml:
         if not s.staveDefs: return vdefs
         for x in s.staveDefs [1:]: info ('%%%%%s dropped, multiple stave mappings not supported' % x)
         x = s.staveDefs [0]                                 # only the first %%score is honoured
-        score = abc_scoredef.parseString (x) [0]
+        score = abc_scoredef.parseString (x)
         f = lambda x: type (x) == uni_type and [x] or x
         s.staves = lmap (f, mkStaves (score, vdefs))        # [[vid] for each staff]
         s.grands = lmap (f, mkGrand (score, vdefs))         # [staff-id], staff-id == [vid][0]
@@ -2119,7 +2362,7 @@ class MusicXml:
                     voice = '\n'.join ([balk.rstrip ('$!') + '$' if has_abc (balk) else balk for balk in voice.splitlines ()])
                 prevLeftBar = None      # previous voice ended with a left-bar symbol (double repeat)
                 s.orderChords = s.fOpt and ('tab' in voice [:200] or [x for x in hs if x.t[0] == 'K' and 'tab' in x.t[1]])
-                vce = abc_voice.parseString (voice).asList ()
+                vce = abc_voice.parseString (voice)
                 lyr_notes = []          # remember notes between lyric blocks
                 for m in vce:           # all measures
                     for e in m:         # all abc-elements
@@ -2146,20 +2389,9 @@ class MusicXml:
                 else:
                     voicedef = ''
                 ps.append ((id, voicedef, vcelyr))
-        except ParseException as err:
-            if err.loc > 40:    # limit length of error message, compatible with markInputline
-                err.pstr = err.pstr [err.loc - 40: err.loc + 40]
-                err.loc = 40
-            xs = err.line[err.col-1:]
-            info (err.line, warn=0)
-            info ((err.col-1) * '-' + '^', warn=0)
-            if   re.search (r'\[U:', xs):
-                info ('Error: illegal user defined symbol: %s' % xs[1:], warn=0)
-            elif re.search (r'\[[OAPZNGHRBDFSXTCIU]:', xs):
-                info ('Error: header-only field %s appears after K:' % xs[1:], warn=0)
-            else:
-                info ('Syntax error at column %d' % err.col, warn=0)
-            raise
+        except Exception as err:
+            info ('*** cannot parse score ***', warn=0)
+            pass
 
         score = E.Element ('score-partwise')
         attrmap = {'Div': str (s.divisions), 'K':'C treble', 'M':'4/4'}
@@ -2308,10 +2540,9 @@ def getXmlDocs (abc_string, skip=0, num=1, rOpt=False, bOpt=False, fOpt=False, m
             for i, d in enumerate (ds): d.text = str (ss [i] // deler)
             for d in score.iter ('divisions'): d.text = str (int (d.text) // deler)
             xml_docs.append (score)
-        except ParseException:
-            pass         # output already printed
         except Exception as err:
             info ('an exception occurred.\n%s' % err)
+            #~ pass
             raise
     return xml_docs
 
