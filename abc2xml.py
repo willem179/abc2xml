@@ -279,9 +279,9 @@ class Gram:
             else: return [], str
         return Gram (f)
 
-class Res (list):
+class Res (list_type):
     def __init__ (s, xs, beg_p, end_p):
-        super().__init__(xs)
+        super(Res, s).__init__(xs)
         s.beg = beg_p
         s.end = end_p
 
@@ -293,7 +293,7 @@ def abc_grammar ():     # header, voice and lyrics grammar for ABC
     #-----------------------------------------------------------------
     # expressions that catch and skip some syntax errors (see corresponding parse expressions)
     #-----------------------------------------------------------------
-    b1 = pas (r"[-,'<>\u2019#]")    # catch misplaced chars in chords
+    b1 = pas (u"[-,'<>\u2019#]")    # catch misplaced chars in chords
     b2 = pas (r'[^H-Wh-w~=]*')      # same in user defined symbol definition
     b3 = pas (r'[^=]*')             # same, second part
 
@@ -2442,6 +2442,7 @@ def decodeInput (data_string):
     except:
         try:    enc = 'latin-1'; unicode_string = data_string.decode (enc)
         except: raise ValueError ('data not encoded in utf-8 nor in latin-1')
+    unicode_string = unicode_string.replace ('\r\n', '\n')
     info ('decoded from %s' % enc)
     return unicode_string
 
@@ -2485,13 +2486,16 @@ def writefile (pad, fnm, fnmNum, xmldoc, mxlOpt, tOpt=False):
     if pad:
         if not mxlOpt or mxlOpt in ['a', 'add']:
             outfnm = os.path.join (pad, ifnm + '.xml')  # joined with path from -o option
-            outfile = open (outfnm, 'w')
+            if python3: outfile = open (outfnm, 'w', encoding='utf-8')  # for Windows ...
+            else: outfile = open (outfnm, 'w')
             outfile.write (xmlstr)
             outfile.close ()
             info ('%s written' % outfnm, warn=0)
         if mxlOpt: xml2mxl (pad, ifnm, xmlstr)          # also write a compressed version
     else:
         outfile = sys.stdout
+        if not sys.stdout.isatty () and python3 and sys.version_info.minor > 6:
+            sys.stdout.reconfigure (encoding='utf-8')   # for Windows again
         outfile.write (xmlstr)
         outfile.write ('\n')
 
