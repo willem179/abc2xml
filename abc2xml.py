@@ -789,7 +789,7 @@ def splitHeaderVoices (abctext):
             mxm.metadata [ftype] = c + '\n' + field if c else field   # concatenate multiple info fields with new line as separator
             continue                    # skip W: lyrics
         if x2[:2] == '+:':              # field continuation
-            fln += x2[2:]
+            fln += ' ' + x2[2:]         # continuation is considered to add a space
             continue
         ro = r2.match (x2)              # single field on a line
         if ro:                          # field -> inline_field, escape all ']'
