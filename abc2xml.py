@@ -18,7 +18,7 @@ try:    import xml.etree.cElementTree as E
 except: import xml.etree.ElementTree as E
 import types, sys, os, re, datetime
 
-VERSION = 115
+VERSION = 116
 
 python3 = sys.version_info[0] > 2
 lmap = lambda f, xs: list (map (f, xs))   # eager map for python 3
@@ -537,10 +537,11 @@ class pObj (object):    # every relevant parse result is converted into a pObj
         return '(' + s.name + ' ' +','.join (xs) + ')'
 
 def detectBeamBreak (line, loc, t):
-    xs = line[G.prevloc:loc+1]    # string between previous and current note match
+    xs = line[G.prevloc:loc+1]  # string between previous and current note match
     xs = xs.lstrip ()           # first note match starts on a space!
-    xs = re.sub (r'"[^"]*"','',xs)  # remove chords and annotations (because: may contain spaces)
-    G.prevloc = loc               # location in string 'line' of current note match
+    xs = re.sub (r'"[^"]*"', '', xs)  # remove chords and annotations (because: may contain spaces)
+    xs = re.sub (r'\[[^]]:[^]]*]', '', xs)  # remove inline fields as well
+    G.prevloc = loc             # location in string 'line' of current note match
     b = pObj ('bbrk', [' ' in xs])  # space somewhere between two notes -> beambreak
     t.insert (0, b)             # insert beambreak as a nested parse result
 
@@ -2347,8 +2348,7 @@ class MusicXml:
                 addElem (misc, mf, lev + 1)
         if mf != 0: addElem (parent, misc, lev)
 
-    def parse (s, abc_string, rOpt=False, bOpt=False, fOpt=False, mOpt=False):
-        abctext = abc_string.replace ('[I:staff ','[I:staff')  # avoid false beam breaks
+    def parse (s, abctext, rOpt=False, bOpt=False, fOpt=False, mOpt=False):
         s.reset (fOpt, mOpt)
         s.edo = scanEdo (abctext)   # look for fractional/integer accidentals
         if s.mus53: # redefine accidentals to those that are playable by musescore
